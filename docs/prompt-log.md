@@ -1,0 +1,5 @@
+# AI Prompt Log
+
+| Date | Author | Stage | Tool and model | Prompt | Summary of answer | Verdict (accepted, fixed, rejected) and why |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-21 | Mahmoud | Requirements | Gemini Hydrogen | **Role:** Requirements gathering assistant for a bill-payment and wallet application.<br>**Task:** Write a user story for every requirement.<br>**Context:** [Pasted 28 requirements with Must/Should/Could priorities].<br>**Constraints:** Acceptance criteria written as given/when/then. Prioritize higher priority on conflicts (must/should/could).<br>**Output:** Return user stories beside the requirement it represents. After the stories list any ambiguities or conflicts you found. | Generated 28 user stories with Given/When/Then criteria in a side-by-side Markdown table and identified 3 conflicts (Completed state vs. FR-27 refund, 0-fee promotion vs. FR-17 commission, NetCo batch vs. live timeout), 3 ambiguities. | **Fixed:** Accepted the ambiguity analysis and conflict prioritization (`Must > Should > Could`) and removed `FR-17`, `FR-27`, `FR-28` and adjusted `FR-15` to resolve conflict and reduce ambiguity. |
