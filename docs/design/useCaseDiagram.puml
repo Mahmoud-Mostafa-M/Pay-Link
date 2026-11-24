@@ -1,0 +1,99 @@
+@startuml useCaseDiagram
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+actor "Customer" as Customer
+actor "Admin" as Admin
+actor "Support Employee" as Support
+actor "Operations Analyst" as Analyst
+actor "External Billers\n(ElectroCo, AquaCo, TopUpNet)" as Billers
+actor "SMS & Push Gateway" as NotifyGw
+
+rectangle "PayLink Bill-Payment & Wallet System" {
+  ' Account & Wallet (Stories 1-5)
+  usecase "Register Account\n(Basic Verification)" as UC1
+  usecase "Upgrade Account to Verified" as UC2
+  usecase "View Wallet Balances & History" as UC3
+  usecase "Top Up Wallet\n(Card / Agent Cash)" as UC4
+  usecase "Record Immutable Ledger Entry" as UC5
+
+  ' Biller Catalog & Inquiry (Stories 6-8)
+  usecase "Manage Billers & Services" as UC6
+  usecase "View Active Billers & Input Fields" as UC7
+  usecase "Run Bill Inquiry" as UC8
+
+  ' Core Payment & Async Flows (Stories 9-18)
+  usecase "Pay Utility Bill" as UC9
+  usecase "Enforce Idempotency Key" as UC10
+  usecase "Enforce Payment State Machine" as UC11
+  usecase "Hold & Release Wallet Funds" as UC12
+  usecase "Re-Query Unknown\nTimed-Out Payment" as UC13
+  usecase "Process Async\nTopUpNet Callback" as UC14
+  usecase "Route via Biller\nProtocol Adapters" as UC15
+  usecase "Calculate Fees & Promotions" as UC16
+  usecase "Validate Single & Daily Limits" as UC17
+  usecase "Enforce Velocity Rule &\nAuto-Block (10 Min)" as UC18
+
+  ' Support, Notifications, Config & Reconciliation (Stories 19-25)
+  usecase "Search Payment & Full History" as UC19
+  usecase "Block / Unblock Account" as UC20
+  usecase "Send SMS & Push Notifications" as UC21
+  usecase "Retry Failed Notifications\n(Up to 3x)" as UC22
+  usecase "Configure Dynamic Fees,\nPromotions & Limits" as UC23
+  usecase "Record Immutable Audit Log" as UC24
+  usecase "Generate Daily\nReconciliation Report" as UC25
+}
+
+' Primary Actor Associations
+Customer --> UC1
+Customer --> UC2
+Customer --> UC3
+Customer --> UC4
+Customer --> UC7
+Customer --> UC8
+Customer --> UC9
+
+Admin --> UC6
+Admin --> UC23
+
+Support --> UC19
+Support --> UC20
+
+Analyst --> UC25
+
+' Bill Inquiry Relationships
+UC8 ..> UC16 : <<include>>
+UC8 ..> UC15 : <<include>>
+
+' Pay Utility Bill Relationships
+UC9 ..> UC10 : <<include>>
+UC9 ..> UC11 : <<include>>
+UC9 ..> UC17 : <<include>>
+UC9 ..> UC12 : <<include>>
+UC9 ..> UC16 : <<include>>
+UC9 ..> UC15 : <<include>>
+UC9 ..> UC21 : <<include>>
+
+UC18 ..> UC17 : <<extend>>
+UC13 ..> UC9 : <<extend>>
+UC14 ..> UC9 : <<extend>>
+
+' Notifications, Ledger & Audit Relationships
+UC22 ..> UC21 : <<extend>>
+
+UC4 ..> UC5 : <<include>>
+UC12 ..> UC5 : <<include>>
+
+UC5 ..> UC24 : <<include>>
+UC6 ..> UC24 : <<include>>
+UC20 ..> UC24 : <<include>>
+UC23 ..> UC24 : <<include>>
+
+' Secondary External Actor Associations
+UC15 --> Billers
+UC13 --> Billers
+Billers --> UC14
+UC25 --> Billers
+UC21 --> NotifyGw
+@enduml
