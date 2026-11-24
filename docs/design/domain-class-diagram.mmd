@@ -1,0 +1,42 @@
+classDiagram
+    class User {
+        username
+        password
+        isBlocked
+        role
+    }
+
+    class Customer {
+        isVerified
+        dailyLimit
+        upgrade()
+    }
+
+    class Fee {
+        amount
+        calcFee()
+    }
+
+    class Payment {
+        idempotencyKey
+        total
+        state
+        timeout
+        changeState(state)
+    }
+
+    class Wallet {
+        ledgers[]
+        balance
+        available
+        held
+        holdPayment(Payment)
+        releasePayment(Payment)
+        deduct(Payment)
+        topUp(amount)
+    }
+
+    User <|-- Customer : is a
+    User "1" *-- "1" Wallet : has
+    Payment "1" o-- "0..1" Fee : may have
+    Wallet "1" --> "*" Payment : uses
