@@ -1,0 +1,113 @@
+sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant API as PayLink API
+    participant ACC as Accounts and Wallet
+    participant CAT as Biller Catalog
+    participant PAY as Payment Processing
+    participant FEE as Fees and Commissions
+    participant FRD as Fraud Checks
+    participant INT as Biller Integration
+    participant B as ElectroCo (Biller)
+    participant NOT as Notifications
+
+    Note over C,API: Customer is already registered and logged in
+    %% 2. Choose biller and enter meter number
+    rect rgb(240, 255, 240)
+    Note over C,B: Biller selection and bill inquiry
+    C->>API: Get billers
+    API->>CAT: listActiveBillers()
+    CAT-->>API: Billers + required input fields
+    API-->>C: Show billers (e.g. ElectroCo - meter number)
+    C->>API: Select ElectroCo, enter meter number
+    API->>PAY: startPayment(customer, biller, meterNumber)
+    PAY->>PAY: Create payment (state = Initiated)
+    PAY->>INT: inquireBill(meterNumber)
+    INT->>B: GET bill by meter number
+    B-->>INT: Bill number + amount 350.00 EGP
+    INT-->>PAY: Bill (billNumber, amount)
+    end
+
+    %% 3. Fee and total
+    PAY->>FEE: calculateFee(biller, amount)
+    FEE-->>PAY: Fee 2.50 EGP
+    PAY-->>API: Bill 350.00 + fee 2.50 = total 352.50 EGP
+    API-->>C: Show amount, fee and total
+
+    %% 4. Fraud checks
+    rect rgb(255, 248, 230)
+    Note over PAY,FRD: Fraud checks (chain of rules)
+    PAY->>FRD: check(customer, total)
+    FRD->>ACC: getAccountStatus() and paymentsToday()
+    ACC-->>FRD: blocked? level, daily total
+    FRD->>FRD: Rule 1 - Account blocked?
+    FRD->>FRD: Rule 2 - Daily limit exceeded?
+    FRD->>FRD: Rule 3 - Velocity (max 5 in 60 sec)?
+    alt A rule fails
+        FRD-->>PAY: Rejected (reason)
+        PAY->>PAY: State = Rejected (final)
+        PAY-->>API: Rejection reason
+        API-->>C: Payment rejected + clear reason
+    else All rules pass
+        FRD-->>PAY: Approved
+    end
+    end
+
+    %% 5. Hold funds
+    rect rgb(255, 240, 245)
+    Note over PAY,ACC: Hold the money
+    PAY->>ACC: holdFunds(wallet, 352.50)
+    alt Insufficient available balance
+        ACC-->>PAY: Insufficient funds
+        PAY->>PAY: State = Rejected (final)
+        PAY-->>API: Rejected - insufficient funds
+        API-->>C: Payment rejected
+    else Funds available
+        ACC->>ACC: Ledger entry - available to held
+        ACC-->>PAY: Hold OK (money reserved, not spent)
+        PAY->>PAY: State = FundsHeld
+        PAY-->>API: Ready for confirmation
+        API-->>C: Confirm payment of 352.50 EGP?
+    end
+    end
+
+    %% 6. User confirms and payment sent to biller
+    C->>API: Confirm (idempotency key)
+    API->>PAY: confirmPayment(paymentId, idempotencyKey)
+    PAY->>PAY: Generate unique reference
+    PAY->>INT: pay(reference, billNumber, 350.00)
+    PAY->>PAY: State = SentToBiller
+    INT->>B: POST payment (unique reference)
+
+    %% 7. Outcomes
+    alt Biller confirms - paid
+        B-->>INT: Paid
+        INT-->>PAY: Success
+        PAY->>PAY: State = Completed (final)
+        rect rgb(240, 255, 240)
+        Note over PAY,ACC: Settle the money
+        PAY->>ACC: convertHoldToCharge(352.50)
+        ACC->>ACC: Ledger - held to final charge
+        PAY->>ACC: creditFeeIncome(2.50)
+        opt Payment made by an agent
+            PAY->>FEE: calculateCommission(fee) = 40 percent
+            FEE-->>PAY: Commission 1.00 EGP
+            PAY->>ACC: creditAgentWallet(1.00)
+        end
+        end
+        PAY->>NOT: paymentCompleted(customer, reference)
+        NOT->>C: SMS - payment successful
+        NOT->>C: Push notification - payment successful
+        PAY-->>API: Completed
+        API-->>C: Receipt
+    else Biller refuses
+        B-->>INT: Refused (error code)
+        INT-->>PAY: Failure
+        PAY->>PAY: State = Failed (see refund diagram)
+    else No answer within 10 seconds
+        PAY->>PAY: State = Unknown (money stays held)
+        PAY-->>API: Being processed
+        API-->>C: Payment is being processed
+    end
+
+    Note over PAY,ACC: Every money movement and state change is written to the audit log

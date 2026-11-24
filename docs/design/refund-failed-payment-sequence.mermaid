@@ -1,0 +1,66 @@
+sequenceDiagram
+    autonumber
+    actor C as Customer
+    participant PAY as Payment Processing
+    participant INT as Biller Integration
+    participant B as Biller
+    participant REC as Reconciliation
+    participant ACC as Accounts and Wallet
+    participant AUD as Audit Log
+    participant NOT as Notifications
+
+    Note over PAY: Payment is in SentToBiller or Unknown, funds are held
+
+    alt Biller refuses immediately
+        B-->>INT: Refused (error code)
+        INT-->>PAY: Failure (mapped reason)
+        PAY->>PAY: State = Failed
+    else Payment was Unknown after 10 second timeout
+        Note over PAY,B: Money stays held, never refunded automatically
+        loop Re-query after 1, 5 and 15 minutes (max 3 times)
+            PAY->>INT: queryPaymentStatus(reference)
+            INT->>B: Status of reference
+            B-->>INT: Paid / Refused / No answer
+            INT-->>PAY: Result
+        end
+        alt Biller later confirms
+            PAY->>PAY: State = Completed (no refund)
+        else Biller later refuses
+            PAY->>PAY: State = Failed
+        else Still unknown after 3 retries
+            PAY->>REC: Wait for nightly reconciliation
+            REC->>B: Get settlement file
+            B-->>REC: Settlement file
+            REC->>REC: Compare with PayLink records
+            alt Settlement file contains the payment
+                REC-->>PAY: Biller received it
+                PAY->>PAY: State = Completed (no refund)
+            else Payment not in settlement file
+                REC-->>PAY: Biller did not receive it
+                PAY->>PAY: State = Failed
+            end
+        end
+    end
+
+    rect rgb(255, 240, 245)
+    Note over PAY,ACC: Refund only when the biller is known not to have the payment
+    PAY->>ACC: releaseHold(wallet, paymentReference)
+    ACC->>ACC: Check hold not already released (idempotent)
+    ACC->>ACC: Ledger entry - held to available (amount + fee)
+    ACC->>AUD: Record refund (who, when, why)
+    ACC-->>PAY: Hold released
+    PAY->>PAY: State = Refunded (final)
+    PAY->>AUD: Record state change Failed to Refunded
+    end
+
+    PAY->>NOT: paymentFailed(customer, reason)
+    NOT->>C: SMS - payment failed + clear reason, money returned
+    NOT->>C: Push notification - payment failed, money returned
+
+    opt SMS provider is down
+        loop Retry up to 3 times
+            NOT->>NOT: Resend SMS
+        end
+        NOT->>NOT: Mark SMS as undelivered
+        Note over PAY,NOT: Refund is not affected by notification failure
+    end
