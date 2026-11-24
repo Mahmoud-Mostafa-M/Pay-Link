@@ -183,6 +183,7 @@
 ### FR-26: Daily Settlement Reconciliation Report (Priority: Should)
 **User Story:** As an operations analyst, I want the system to generate a daily reconciliation report comparing PayLink's payment records against a biller's nightly settlement file so that discrepancies are flagged for support review.
 **Acceptance Criteria:**
+- **Given** a biller's nightly settlement file is processed against PayLink's payment records for that day, **When** the reconciliation job runs, **Then** it produces a daily reconciliation report matching confirmed payments, resolving any `Unknown` payments confirmed in the file, and flagging discrepancies (such as a payment listed as paid in the settlement file but marked `Failed` in PayLink) for support review.
 
 ---
 
@@ -215,3 +216,30 @@
 #### Ambiguity 3: Agent Payment Funding Source & Limit Ownership (`FR-17` & `FR-18`)
 * **Question Raised:** For agent-assisted payments (`FR-17`), the specification does not state whether funds are debited from the agent's terminal wallet or the customer's wallet, nor whose daily limit applies.
 * **Decision:** Resolved alongside Conflict 2 by scoping out `FR-17` (**Should**), eliminating multi-party wallet debit ambiguity while preserving all 19 **Must** requirements and 6 unambiguous **Should** requirements (25 user stories total).
+
+---
+
+### Non-Functional Requirments
+
+### NFR-1: Correctness
+0 double charges and 0 negative balances in
+the concurrency and duplicate tests.
+
+### NFR-2: Performance
+100 payments per second sustained for 1 minute
+against the mock billers.
+
+### NFR-3: Resiliance
+A biller outage does not stop payments to other
+billers.
+
+### NFR-4: Modifiability 
+Adding a biller touches only the Biller Integration module and configuration.
+
+### NFR-5: Auditability
+100% of money movements have an audit record
+with who, when and why.
+
+### NFR-6: Testability
+At least 70% line coverage on domain logic,
+measured in CI.
