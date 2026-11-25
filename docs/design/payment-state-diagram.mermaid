@@ -1,0 +1,58 @@
+stateDiagram-v2
+    [*] --> Initiated : Customer confirms payment
+
+    Initiated --> FundsHeld : Fraud checks pass and funds sufficient
+    Initiated --> Rejected : Fraud check fails or insufficient funds
+
+    FundsHeld --> SentToBiller : Request sent to biller
+
+    SentToBiller --> Completed : Biller confirms
+    SentToBiller --> Failed : Biller refuses
+    SentToBiller --> Unknown : No answer within 10 seconds
+
+    Unknown --> Completed : Biller later confirms (callback, retry or settlement file)
+    Unknown --> Failed : Biller later refuses or reconciliation finds no payment
+
+    Failed --> Refunded : Hold released to wallet
+
+    Completed --> [*]
+    Rejected --> [*]
+    Refunded --> [*]
+
+    note right of Initiated
+        No hold exists yet
+    end note
+
+    note right of FundsHeld
+        Hold = ACTIVE
+        Money moves from available to held
+    end note
+
+    note right of SentToBiller
+        Hold = ACTIVE
+    end note
+
+    note left of Unknown
+        Hold = ACTIVE
+        Never refunded automatically
+        Re-queried after 1, 5 and 15 minutes
+    end note
+
+    note right of Completed
+        Hold = CAPTURED
+        Final charge, fee income and commission recorded
+    end note
+
+    note left of Failed
+        Hold still ACTIVE until released
+    end note
+
+    note right of Refunded
+        Hold = RELEASED
+        Final state
+    end note
+
+    note left of Rejected
+        No hold was created
+        Final state
+    end note
