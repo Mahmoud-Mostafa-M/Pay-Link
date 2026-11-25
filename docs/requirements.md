@@ -1,3 +1,7 @@
+## Problem Summary
+
+PayLink is a digital wallet and bill payment platform that allows customers to pay bills through its mobile app or at retail agents equipped with PayLink terminals. The company generates revenue by charging a small service fee per transaction.
+
 ## User Stories
 
 ### FR-1: Customer Registration with Basic Verification (Priority: Must)

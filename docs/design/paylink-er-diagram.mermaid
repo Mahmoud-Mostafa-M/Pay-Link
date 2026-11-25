@@ -1,0 +1,243 @@
+erDiagram
+    %% ---------- Accounts and Wallet ----------
+    users {
+        bigint id PK
+        varchar name
+        varchar phone
+        varchar email
+        varchar password_hash
+        varchar role "CUSTOMER, AGENT, ADMIN, SUPPORT, SYSTEM"
+        varchar verification_level "BASIC, VERIFIED"
+        varchar status
+        timestamp blocked_until
+    }
+    wallets {
+        bigint id PK
+        bigint user_id FK
+        varchar currency "EGP, no balance column"
+    }
+    ledger_entries {
+        bigint id PK
+        bigint wallet_id FK
+        bigint payment_id FK "nullable"
+        varchar entry_type "TOPUP, HOLD, RELEASE, CHARGE, FEE_INCOME, COMMISSION, REFUND"
+        decimal amount "NUMERIC 12,2"
+        varchar bucket "AVAILABLE or HELD"
+        varchar reason
+        timestamp created_at
+    }
+    holds {
+        bigint id PK
+        bigint wallet_id FK
+        bigint payment_id FK
+        decimal amount
+        varchar status "ACTIVE, CAPTURED, RELEASED"
+    }
+    topups {
+        bigint id PK
+        bigint wallet_id FK
+        bigint agent_id FK "nullable"
+        varchar method "CARD, AGENT_CASH"
+        decimal amount
+        varchar status
+    }
+
+    %% ---------- Biller Catalog ----------
+    billers {
+        bigint id PK
+        varchar code UK
+        varchar name
+        varchar service_type
+        varchar protocol
+        decimal min_amount
+        decimal max_amount
+        boolean active
+    }
+    biller_input_fields {
+        bigint id PK
+        bigint biller_id FK
+        varchar field_name "e.g. meter_number"
+        varchar label
+        varchar validation_regex
+        boolean required
+    }
+
+    %% ---------- Payment Processing ----------
+    payments {
+        bigint id PK
+        varchar reference
+        bigint user_id FK "customer"
+        bigint agent_id FK "nullable"
+        bigint biller_id FK
+        varchar bill_number
+        decimal bill_amount
+        decimal fee_amount
+        decimal total_amount
+        varchar state "Initiated to Refunded"
+        varchar failure_reason
+        int version "optimistic lock"
+        timestamp created_at
+        timestamp updated_at
+    }
+    payment_state_history {
+        bigint id PK
+        bigint payment_id FK
+        varchar from_state
+        varchar to_state
+        varchar reason
+        timestamp created_at
+    }
+    idempotency_keys {
+        varchar key PK
+        bigint user_id FK
+        bigint payment_id FK
+        varchar request_hash
+        text stored_response
+    }
+
+    %% ---------- Biller Integration ----------
+    biller_requests {
+        bigint id PK
+        bigint payment_id FK
+        varchar direction "REQUEST, RESPONSE, CALLBACK"
+        text payload
+        varchar status
+        int attempt_no
+        timestamp next_retry_at
+    }
+
+    %% ---------- Fees and Commissions ----------
+    fee_rules {
+        bigint id PK
+        bigint biller_id FK
+        varchar type "FIXED, PERCENT, TIERED"
+        decimal value
+        decimal min_fee
+    }
+    fee_tiers {
+        bigint id PK
+        bigint fee_rule_id FK
+        decimal up_to_amount
+        decimal fee
+    }
+    promotions {
+        bigint id PK
+        bigint biller_id FK
+        date start_date
+        date end_date
+    }
+    app_settings {
+        varchar key PK
+        varchar value "limits, commission, timeouts"
+    }
+
+    %% ---------- Notifications ----------
+    notification_templates {
+        bigint id PK
+        varchar code UK
+        varchar channel "SMS, EMAIL, PUSH"
+        text body
+    }
+    notifications {
+        bigint id PK
+        bigint user_id FK
+        bigint payment_id FK "nullable"
+        bigint template_id FK
+        varchar channel
+        varchar status "PENDING, SENT, UNDELIVERED"
+        int attempts
+        varchar last_error
+    }
+
+    %% ---------- Fraud Checks ----------
+    fraud_events {
+        bigint id PK
+        bigint user_id FK
+        bigint payment_id FK "nullable"
+        varchar rule_name
+        varchar result
+        timestamp created_at
+    }
+
+    %% ---------- Reconciliation ----------
+    settlement_files {
+        bigint id PK
+        bigint biller_id FK
+        date file_date
+        varchar filename
+        varchar status
+    }
+    settlement_records {
+        bigint id PK
+        bigint file_id FK
+        varchar biller_reference
+        decimal amount
+        varchar status
+    }
+    reconciliation_differences {
+        bigint id PK
+        bigint file_id FK
+        bigint payment_id FK
+        bigint reviewed_by FK "nullable"
+        varchar difference_type "MISSING, STATUS_MISMATCH, AMOUNT_MISMATCH"
+        varchar review_status
+    }
+
+    %% ---------- Cross-cutting and optional ----------
+    audit_logs {
+        bigint id PK
+        bigint actor_id FK
+        varchar action
+        varchar entity_type
+        bigint entity_id
+        text old_value
+        text new_value
+        varchar reason
+        timestamp created_at
+    }
+    refund_requests {
+        bigint id PK
+        bigint payment_id FK
+        bigint requested_by FK
+        bigint approved_by FK "nullable"
+        varchar status
+        varchar reason
+    }
+
+    %% ---------- Relationships ----------
+    users ||--o{ wallets : owns
+    wallets ||--o{ ledger_entries : records
+    wallets ||--o{ holds : reserves
+    wallets ||--o{ topups : receives
+    users |o--o{ topups : "agent cash"
+
+    users ||--o{ payments : "pays as customer"
+    users |o--o{ payments : "pays as agent"
+    billers ||--o{ payments : receives
+
+    billers ||--o{ biller_input_fields : requires
+    billers ||--o{ fee_rules : has
+    billers ||--o{ promotions : has
+    fee_rules ||--o{ fee_tiers : defines
+
+    payments ||--o{ payment_state_history : tracks
+    payments ||--o| idempotency_keys : "protected by"
+    users ||--o{ idempotency_keys : sends
+    payments ||--o{ biller_requests : calls
+    payments |o--o{ ledger_entries : creates
+    payments ||--o| holds : reserves
+    payments ||--o{ notifications : triggers
+    users ||--o{ notifications : receives
+    notification_templates ||--o{ notifications : formats
+
+    users ||--o{ fraud_events : checked
+    payments |o--o{ fraud_events : checked
+
+    billers ||--o{ settlement_files : sends
+    settlement_files ||--o{ settlement_records : contains
+    settlement_files ||--o{ reconciliation_differences : reports
+    payments ||--o{ reconciliation_differences : "differs in"
+
+    users |o--o{ audit_logs : performs
+    payments ||--o{ refund_requests : "refund requested for"
+    users ||--o{ refund_requests : requests
