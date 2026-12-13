@@ -1,0 +1,1226 @@
+openapi: 3.0.3
+info:
+  title: PayLink API
+  version: 1.0.0
+  description: Bill-payment and wallet backend. All money values are decimal strings with two digits, for example "352.50", amounts in EGP.
+servers:
+  - url: http://localhost:8000/api
+tags:
+  - name: Accounts
+  - name: Wallet
+  - name: Billers
+  - name: Payments
+  - name: Callbacks
+  - name: Refunds
+  - name: Support
+  - name: Admin
+  - name: Reconciliation
+
+paths:
+  /accounts:
+    post:
+      tags: [Accounts]
+      summary: Register a customer or agent
+      operationId: registerAccount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Account and wallet created with BASIC verification level
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /accounts/{userId}:
+    get:
+      tags: [Accounts]
+      summary: Get an account
+      operationId: getAccount
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/verify:
+    post:
+      tags: [Accounts]
+      summary: Upgrade an account to VERIFIED
+      operationId: verifyAccount
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Upgraded account with higher limits
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/block:
+    post:
+      tags: [Support]
+      summary: Block an account
+      operationId: blockAccount
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockRequest'
+      responses:
+        '204':
+          description: Account blocked
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/unblock:
+    post:
+      tags: [Support]
+      summary: Unblock an account
+      operationId: unblockAccount
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204':
+          description: Account unblocked
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/wallet:
+    get:
+      tags: [Wallet]
+      summary: Get available and held balance
+      operationId: getWallet
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Balances computed from the ledger
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/topup:
+    post:
+      tags: [Wallet]
+      summary: Top up the wallet by simulated card or agent cash
+      operationId: topUpWallet
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpRequest'
+      responses:
+        '200':
+          description: New balance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/transactions:
+    get:
+      tags: [Wallet]
+      summary: Ledger history of the wallet
+      operationId: listTransactions
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Ledger entries, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LedgerEntry'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/payments:
+    get:
+      tags: [Payments]
+      summary: List the payments of an account
+      operationId: listAccountPayments
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Payments, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Payment'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /accounts/{userId}/notifications:
+    get:
+      tags: [Accounts]
+      summary: List notifications sent to an account
+      operationId: listNotifications
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Notifications with delivery status
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Notification'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /billers:
+    get:
+      tags: [Billers]
+      summary: List active billers
+      operationId: listBillers
+      responses:
+        '200':
+          description: Active billers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Biller'
+
+  /billers/{code}/fields:
+    get:
+      tags: [Billers]
+      summary: Input fields required by a biller
+      operationId: getBillerFields
+      parameters:
+        - $ref: '#/components/parameters/BillerCode'
+      responses:
+        '200':
+          description: Required input fields, for example meter number or phone number
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InputField'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /payments/inquiry:
+    post:
+      tags: [Payments]
+      summary: Bill inquiry with fee and total
+      operationId: inquireBill
+      description: Asks the biller for the bill and returns amount, fee and total. Nothing is charged. The amount is only needed for billers without a fixed bill, such as mobile top-up.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InquiryRequest'
+      responses:
+        '200':
+          description: Bill details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/BillerUnavailable'
+
+  /payments:
+    post:
+      tags: [Payments]
+      summary: Pay a bill from the wallet
+      operationId: payBill
+      description: Runs fraud checks, holds the funds, calls the biller and returns the payment. A repeated request with the same Idempotency-Key returns the original payment and charges once.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+      responses:
+        '200':
+          description: Repeated request, the original payment is returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '201':
+          description: Payment created. The state shows the result, for example COMPLETED, UNKNOWN, REJECTED or SENT_TO_BILLER for asynchronous billers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/BillerUnavailable'
+
+  /payments/{reference}:
+    get:
+      tags: [Support]
+      summary: Find a payment by reference
+      operationId: getPayment
+      parameters:
+        - $ref: '#/components/parameters/Reference'
+      responses:
+        '200':
+          description: The payment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /payments/{reference}/history:
+    get:
+      tags: [Support]
+      summary: Full state history of a payment
+      operationId: getPaymentHistory
+      parameters:
+        - $ref: '#/components/parameters/Reference'
+      responses:
+        '200':
+          description: State changes in order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StateChange'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /payments/{reference}/refund-requests:
+    post:
+      tags: [Refunds]
+      summary: Request a refund of a completed payment
+      operationId: requestRefund
+      parameters:
+        - $ref: '#/components/parameters/Reference'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequestCreate'
+      responses:
+        '201':
+          description: Refund request waiting for support approval
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /refund-requests:
+    get:
+      tags: [Refunds]
+      summary: List refund requests
+      operationId: listRefundRequests
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/RefundStatus'
+      responses:
+        '200':
+          description: Refund requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RefundRequest'
+
+  /refund-requests/{id}/decision:
+    post:
+      tags: [Refunds]
+      summary: Approve or reject a refund request
+      operationId: decideRefund
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundDecision'
+      responses:
+        '200':
+          description: Updated request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /callbacks/topupnet:
+    post:
+      tags: [Callbacks]
+      summary: Asynchronous result from TopUpNet
+      operationId: topUpNetCallback
+      description: A duplicate callback for a payment that is already final is ignored and logged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpNetCallback'
+      responses:
+        '200':
+          description: Callback processed or ignored as a duplicate
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/billers:
+    post:
+      tags: [Admin]
+      summary: Add a biller
+      operationId: createBiller
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerCreate'
+      responses:
+        '201':
+          description: Biller created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Biller'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /admin/billers/{code}:
+    put:
+      tags: [Admin]
+      summary: Edit a biller
+      operationId: updateBiller
+      parameters:
+        - $ref: '#/components/parameters/BillerCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerCreate'
+      responses:
+        '200':
+          description: Updated biller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Biller'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/billers/{code}/disable:
+    post:
+      tags: [Admin]
+      summary: Disable a biller
+      operationId: disableBiller
+      parameters:
+        - $ref: '#/components/parameters/BillerCode'
+      responses:
+        '204':
+          description: Biller disabled
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/billers/{code}/enable:
+    post:
+      tags: [Admin]
+      summary: Enable a biller
+      operationId: enableBiller
+      parameters:
+        - $ref: '#/components/parameters/BillerCode'
+      responses:
+        '204':
+          description: Biller enabled
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/settings:
+    get:
+      tags: [Admin]
+      summary: List fee, limit and rule settings
+      operationId: listSettings
+      responses:
+        '200':
+          description: All settings
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Setting'
+
+  /admin/settings/{key}:
+    put:
+      tags: [Admin]
+      summary: Change a setting without redeploying
+      operationId: updateSetting
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+          example: limit.daily.basic
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingUpdate'
+      responses:
+        '200':
+          description: Updated setting
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Setting'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/reports/daily-totals:
+    get:
+      tags: [Admin]
+      summary: Daily totals of payments, fees, commissions and failures
+      operationId: getDailyTotals
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: Totals for the day
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyTotals'
+
+  /admin/audit-logs:
+    get:
+      tags: [Admin]
+      summary: Search the audit log
+      operationId: listAuditLogs
+      parameters:
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - name: entityId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Audit entries with who, when and why
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditLogEntry'
+
+  /reconciliation/settlement-files:
+    post:
+      tags: [Reconciliation]
+      summary: Upload a biller settlement file and reconcile it
+      operationId: uploadSettlementFile
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [billerCode, fileDate, file]
+              properties:
+                billerCode:
+                  type: string
+                fileDate:
+                  type: string
+                  format: date
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Reconciliation report for the file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationReport'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /reconciliation/reports:
+    get:
+      tags: [Reconciliation]
+      summary: List daily reconciliation reports
+      operationId: listReconciliationReports
+      parameters:
+        - name: date
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: billerCode
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Reports
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReconciliationReport'
+
+  /reconciliation/differences:
+    get:
+      tags: [Reconciliation]
+      summary: List differences found by reconciliation
+      operationId: listDifferences
+      parameters:
+        - name: reviewStatus
+          in: query
+          schema:
+            $ref: '#/components/schemas/ReviewStatus'
+      responses:
+        '200':
+          description: Differences for support to review
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Difference'
+
+  /reconciliation/differences/{id}/review:
+    post:
+      tags: [Reconciliation]
+      summary: Mark a difference as reviewed
+      operationId: reviewDifference
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note:
+                  type: string
+      responses:
+        '200':
+          description: Updated difference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Difference'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    Reference:
+      name: reference
+      in: path
+      required: true
+      schema:
+        type: string
+      example: PL-8F3A21C9D04B7E55
+    BillerCode:
+      name: code
+      in: path
+      required: true
+      schema:
+        type: string
+      example: ELECTRO
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        maxLength: 100
+      description: Unique value per payment attempt. Sending it twice has the effect of sending it once.
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Size:
+      name: size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+
+  responses:
+    BadRequest:
+      description: Invalid input or rule violation, with a clear reason
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Duplicate data or invalid state transition
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BillerUnavailable:
+      description: The biller could not be reached for the inquiry
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Money:
+      type: string
+      pattern: '^-?\d+\.\d{2}$'
+      example: '352.50'
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    Role:
+      type: string
+      enum: [CUSTOMER, AGENT, ADMIN, SUPPORT]
+
+    RegisterRequest:
+      type: object
+      required: [name, phone, role]
+      properties:
+        name:
+          type: string
+        phone:
+          type: string
+          example: '01012345678'
+        role:
+          $ref: '#/components/schemas/Role'
+
+    Account:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        phone:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        verificationLevel:
+          type: string
+          enum: [BASIC, VERIFIED]
+        blocked:
+          type: boolean
+
+    BlockRequest:
+      type: object
+      properties:
+        minutes:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+
+    Balance:
+      type: object
+      properties:
+        available:
+          $ref: '#/components/schemas/Money'
+        held:
+          $ref: '#/components/schemas/Money'
+
+    TopUpRequest:
+      type: object
+      required: [amount, method]
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money'
+        method:
+          type: string
+          enum: [CARD, AGENT_CASH]
+        agentId:
+          type: integer
+          format: int64
+          nullable: true
+
+    LedgerEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        paymentId:
+          type: integer
+          format: int64
+          nullable: true
+        entryType:
+          type: string
+          enum: [TOPUP, HOLD, RELEASE, CAPTURE, FEE_INCOME, COMMISSION, REFUND]
+        bucket:
+          type: string
+          enum: [AVAILABLE, HELD]
+        amount:
+          $ref: '#/components/schemas/Money'
+        reason:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    Notification:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        channel:
+          type: string
+          enum: [SMS, EMAIL, PUSH]
+        status:
+          type: string
+          enum: [PENDING, SENT, UNDELIVERED]
+        attempts:
+          type: integer
+        message:
+          type: string
+
+    Biller:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        code:
+          type: string
+          example: ELECTRO
+        name:
+          type: string
+          example: ElectroCo
+        serviceType:
+          type: string
+          example: ELECTRICITY
+        feeType:
+          type: string
+          enum: [FIXED, PERCENT, TIERED]
+        minAmount:
+          $ref: '#/components/schemas/Money'
+        maxAmount:
+          $ref: '#/components/schemas/Money'
+        active:
+          type: boolean
+
+    BillerCreate:
+      type: object
+      required: [code, name, serviceType, feeType, minAmount, maxAmount]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        serviceType:
+          type: string
+        feeType:
+          type: string
+          enum: [FIXED, PERCENT, TIERED]
+        minAmount:
+          $ref: '#/components/schemas/Money'
+        maxAmount:
+          $ref: '#/components/schemas/Money'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/InputField'
+
+    InputField:
+      type: object
+      required: [fieldName, label]
+      properties:
+        fieldName:
+          type: string
+          example: meter_number
+        label:
+          type: string
+          example: Meter number
+        required:
+          type: boolean
+          default: true
+
+    InquiryRequest:
+      type: object
+      required: [billerCode, accountRef]
+      properties:
+        billerCode:
+          type: string
+        accountRef:
+          type: string
+          description: Meter number, account number or phone number
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          description: Only for billers without a fixed bill, such as mobile top-up
+
+    Quote:
+      type: object
+      properties:
+        billNumber:
+          type: string
+        billAmount:
+          $ref: '#/components/schemas/Money'
+        fee:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+
+    PaymentRequest:
+      type: object
+      required: [userId, billerCode, accountRef]
+      properties:
+        userId:
+          type: integer
+          format: int64
+          description: The customer whose wallet is charged
+        agentId:
+          type: integer
+          format: int64
+          nullable: true
+          description: Set when an agent pays on behalf of the customer
+        billerCode:
+          type: string
+        accountRef:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+
+    PaymentState:
+      type: string
+      enum: [INITIATED, FUNDS_HELD, SENT_TO_BILLER, UNKNOWN, COMPLETED, FAILED, REJECTED, REFUNDED]
+
+    Payment:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        reference:
+          type: string
+        userId:
+          type: integer
+          format: int64
+        agentId:
+          type: integer
+          format: int64
+          nullable: true
+        billerCode:
+          type: string
+        accountRef:
+          type: string
+        billNumber:
+          type: string
+        billAmount:
+          $ref: '#/components/schemas/Money'
+        feeAmount:
+          $ref: '#/components/schemas/Money'
+        totalAmount:
+          $ref: '#/components/schemas/Money'
+        state:
+          $ref: '#/components/schemas/PaymentState'
+        failureReason:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    StateChange:
+      type: object
+      properties:
+        fromState:
+          allOf:
+            - $ref: '#/components/schemas/PaymentState'
+          nullable: true
+        toState:
+          $ref: '#/components/schemas/PaymentState'
+        reason:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    TopUpNetCallback:
+      type: object
+      required: [reference, status]
+      properties:
+        reference:
+          type: string
+        status:
+          type: string
+          enum: [success, failed]
+
+    RefundStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED]
+
+    RefundRequestCreate:
+      type: object
+      required: [requestedBy, reason]
+      properties:
+        requestedBy:
+          type: integer
+          format: int64
+        reason:
+          type: string
+
+    RefundRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        paymentReference:
+          type: string
+        requestedBy:
+          type: integer
+          format: int64
+        approvedBy:
+          type: integer
+          format: int64
+          nullable: true
+        status:
+          $ref: '#/components/schemas/RefundStatus'
+        reason:
+          type: string
+
+    RefundDecision:
+      type: object
+      required: [supportUserId, approve]
+      properties:
+        supportUserId:
+          type: integer
+          format: int64
+        approve:
+          type: boolean
+        note:
+          type: string
+
+    Setting:
+      type: object
+      properties:
+        key:
+          type: string
+          example: fee.fixed
+        value:
+          type: string
+          example: '2.50'
+
+    SettingUpdate:
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string
+
+    DailyTotals:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        paymentCount:
+          type: integer
+        paymentTotal:
+          $ref: '#/components/schemas/Money'
+        feesEarned:
+          $ref: '#/components/schemas/Money'
+        commissionsPaid:
+          $ref: '#/components/schemas/Money'
+        failuresPerBiller:
+          type: array
+          items:
+            type: object
+            properties:
+              billerCode:
+                type: string
+              failures:
+                type: integer
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        actorId:
+          type: integer
+          format: int64
+        action:
+          type: string
+        entityType:
+          type: string
+        entityId:
+          type: integer
+          format: int64
+        details:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ReviewStatus:
+      type: string
+      enum: [OPEN, REVIEWED]
+
+    Difference:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        paymentReference:
+          type: string
+        differenceType:
+          type: string
+          enum: [MISSING, STATUS_MISMATCH, AMOUNT_MISMATCH]
+        reviewStatus:
+          $ref: '#/components/schemas/ReviewStatus'
+        reviewedBy:
+          type: integer
+          format: int64
+          nullable: true
+        note:
+          type: string
+          nullable: true
+
+    ReconciliationReport:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        billerCode:
+          type: string
+        fileDate:
+          type: string
+          format: date
+        recordsInFile:
+          type: integer
+        matched:
+          type: integer
+        differences:
+          type: array
+          items:
+            $ref: '#/components/schemas/Difference'
