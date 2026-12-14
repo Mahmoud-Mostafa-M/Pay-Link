@@ -1,0 +1,132 @@
+flowchart LR
+    client["Customer app / Agent terminal"]
+    admin["Admin and support web page"]
+    gw["API Gateway"]
+
+    subgraph driving["Driving adapters (inbound)"]
+        rest["REST controllers"]
+        cbk["Biller callback controller<br/>signature check"]
+        sched["Scheduler<br/>Unknown retries at 1, 5, 15 min<br/>timeouts, nightly job"]
+        consumer["Event consumer<br/>reconciliation results"]
+    end
+
+    subgraph core["PayLink Core (hexagonal modular monolith)"]
+        in_ports(["Inbound ports<br/>PayBill, Inquire, TopUp, Refund,<br/>HandleBillerCallback, RetryUnknown,<br/>ApplyReconciliationResult"])
+        acc["Accounts and Wallet"]
+        cat["Biller Catalog"]
+        pay["Payment Processing"]
+        fee["Fees and Commissions"]
+        fraud["Fraud Checks"]
+
+        biller_port(["BillerGateway port<br/>inquire, pay, query status"])
+        repo_port(["Repository and config port"])
+        event_port(["EventPublisher port"])
+        audit_port(["AuditLog port"])
+
+        in_ports --> acc
+        in_ports --> cat
+        in_ports --> pay
+        pay --> fee
+        pay --> fraud
+        pay --> acc
+        pay --> cat
+
+        pay --> biller_port
+        pay --> event_port
+        acc --> repo_port
+        cat --> repo_port
+        pay --> repo_port
+        fee --> repo_port
+        fraud --> repo_port
+        acc --> audit_port
+        pay --> audit_port
+    end
+
+    subgraph driven["Driven adapters (outbound)"]
+        repo_adapter["PostgreSQL adapter<br/>one schema per module"]
+        audit_adapter["Audit log adapter"]
+        event_adapter["Outbox publisher<br/>event saved in same transaction,<br/>then relayed to broker"]
+        subgraph integ["Biller integration adapters"]
+            reg["Adapter registry and factory"]
+            a1["ElectroCo adapter<br/>v2: field mapping, piasters, signing"]
+            a2["AquaCo adapter<br/>SOAP XML"]
+            a3["TopUpNet adapter<br/>async"]
+            a4["New biller adapter"]
+            reg --> a1
+            reg --> a2
+            reg --> a3
+            reg --> a4
+        end
+    end
+
+    db[("PostgreSQL (paylink_db)<br/>module-owned schemas")]
+
+    subgraph billers["Billers"]
+        b1["ElectroCo"]
+        b2["AquaCo"]
+        b3["TopUpNet"]
+        b4["New biller"]
+    end
+
+    broker{{"Message broker"}}
+
+    subgraph notifsvc["Notification service"]
+        n_in["Event consumer"]
+        n_app["Send notification use case<br/>templates, 3 retries, undelivered"]
+        n_out["SMS, email, push adapters"]
+        n_in --> n_app
+        n_app --> n_out
+    end
+
+    subgraph reconsvc["Reconciliation service"]
+        r_in["Event consumer"]
+        r_file["Settlement file reader"]
+        r_app["Reconciliation use case<br/>difference report"]
+        r_pub["Result publisher"]
+        r_in --> r_app
+        r_file --> r_app
+        r_app --> r_pub
+    end
+
+    ext["SMS, email and push providers"]
+
+    client --> gw
+    admin --> gw
+    gw --> rest
+    rest --> in_ports
+    cbk --> in_ports
+    sched --> in_ports
+    consumer --> in_ports
+
+    repo_adapter -.->|implements| repo_port
+    audit_adapter -.->|implements| audit_port
+    event_adapter -.->|implements| event_port
+    reg -.->|implements| biller_port
+
+    repo_adapter -->|"core schemas"| db
+    audit_adapter -->|"audit schema"| db
+    event_adapter -->|"payments.outbox"| db
+    event_adapter -->|"payment events"| broker
+
+    a1 --> b1
+    a2 --> b2
+    a3 --> b3
+    a4 --> b4
+    b3 -.->|"callback"| cbk
+    b4 -.->|"optional callback"| cbk
+
+    broker --> n_in
+    broker --> r_in
+    r_pub -->|"results"| broker
+    broker --> consumer
+    n_out --> ext
+    n_app -->|"notifications schema"| db
+    r_app -->|"reconciliation schema"| db
+
+    b1 -.->|"settlement file"| r_file
+    b2 -.->|"settlement file"| r_file
+    b3 -.->|"settlement file"| r_file
+    b4 -.->|"settlement file"| r_file
+
+    classDef future stroke-dasharray: 5 5
+    class a4,b4 future
