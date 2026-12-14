@@ -1,13 +1,17 @@
 openapi: 3.0.3
 info:
   title: PayLink API
-  version: 1.0.0
-  description: Bill-payment and wallet backend. All money values are decimal strings with two digits, for example "352.50", amounts in EGP.
+  version: 1.1.0
+  description: >
+    Bill-payment and wallet backend. All money values are exact decimal strings
+    with two digits (for example "352.50"), amounts in EGP.
 servers:
   - url: http://localhost:8000/api
 tags:
+  - name: System
   - name: Accounts
   - name: Wallet
+  - name: Notifications
   - name: Billers
   - name: Payments
   - name: Callbacks
@@ -16,12 +20,39 @@ tags:
   - name: Admin
   - name: Reconciliation
 
+security:
+  - ActorHeader: []
+
 paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Application and dependency health check
+      operationId: healthCheck
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+        '503':
+          description: Service or database is unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+
   /accounts:
     post:
       tags: [Accounts]
-      summary: Register a customer or agent
+      summary: Register a customer, agent, admin, or support account
       operationId: registerAccount
+      description: >
+        Creates an account. A wallet with BASIC verification level is automatically
+        created for CUSTOMER and AGENT roles.
+      security: []
       requestBody:
         required: true
         content:
@@ -30,7 +61,7 @@ paths:
               $ref: '#/components/schemas/RegisterRequest'
       responses:
         '201':
-          description: Account and wallet created with BASIC verification level
+          description: Account created
           content:
             application/json:
               schema:
@@ -64,9 +95,14 @@ paths:
       operationId: verifyAccount
       parameters:
         - $ref: '#/components/parameters/UserId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditReasonRequest'
       responses:
         '200':
-          description: Upgraded account with higher limits
+          description: Upgraded account with higher daily payment limits
           content:
             application/json:
               schema:
@@ -82,6 +118,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody:
+        required: true
         content:
           application/json:
             schema:
@@ -99,6 +136,11 @@ paths:
       operationId: unblockAccount
       parameters:
         - $ref: '#/components/parameters/UserId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditReasonRequest'
       responses:
         '204':
           description: Account unblocked
@@ -114,7 +156,7 @@ paths:
         - $ref: '#/components/parameters/UserId'
       responses:
         '200':
-          description: Balances computed from the ledger
+          description: Balances computed strictly from the sum of ledger entries
           content:
             application/json:
               schema:
@@ -191,7 +233,7 @@ paths:
 
   /accounts/{userId}/notifications:
     get:
-      tags: [Accounts]
+      tags: [Notifications]
       summary: List notifications sent to an account
       operationId: listNotifications
       parameters:
@@ -211,11 +253,18 @@ paths:
   /billers:
     get:
       tags: [Billers]
-      summary: List active billers
+      summary: List billers and their services
       operationId: listBillers
+      parameters:
+        - name: includeInactive
+          in: query
+          description: Admin flag to also return disabled billers and services
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
-          description: Active billers
+          description: Billers with their configured services
           content:
             application/json:
               schema:
@@ -223,13 +272,14 @@ paths:
                 items:
                   $ref: '#/components/schemas/Biller'
 
-  /billers/{code}/fields:
+  /billers/{code}/services/{serviceCode}/fields:
     get:
       tags: [Billers]
-      summary: Input fields required by a biller
-      operationId: getBillerFields
+      summary: Input fields required by a biller service
+      operationId: getBillerServiceFields
       parameters:
         - $ref: '#/components/parameters/BillerCode'
+        - $ref: '#/components/parameters/ServiceCode'
       responses:
         '200':
           description: Required input fields, for example meter number or phone number
@@ -247,7 +297,10 @@ paths:
       tags: [Payments]
       summary: Bill inquiry with fee and total
       operationId: inquireBill
-      description: Asks the biller for the bill and returns amount, fee and total. Nothing is charged. The amount is only needed for billers without a fixed bill, such as mobile top-up.
+      description: >
+        Asks the biller for the bill and returns amount, fee (accounting for active
+        promotions) and total. Nothing is charged. The amount is only needed for
+        services without a fixed bill, such as mobile top-up.
       requestBody:
         required: true
         content:
@@ -256,7 +309,7 @@ paths:
               $ref: '#/components/schemas/InquiryRequest'
       responses:
         '200':
-          description: Bill details
+          description: Bill details and fee quote
           content:
             application/json:
               schema:
@@ -273,7 +326,10 @@ paths:
       tags: [Payments]
       summary: Pay a bill from the wallet
       operationId: payBill
-      description: Runs fraud checks, holds the funds, calls the biller and returns the payment. A repeated request with the same Idempotency-Key returns the original payment and charges once.
+      description: >
+        Runs fraud checks, holds the funds, calls the biller and returns the payment.
+        A repeated request with the same Idempotency-Key returns the original payment
+        and charges once.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -290,7 +346,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Payment'
         '201':
-          description: Payment created. The state shows the result, for example COMPLETED, UNKNOWN, REJECTED or SENT_TO_BILLER for asynchronous billers
+          description: >
+            Payment created. The state shows the result, for example COMPLETED,
+            UNKNOWN, REJECTED or SENT_TO_BILLER for asynchronous billers
           content:
             application/json:
               schema:
@@ -330,7 +388,7 @@ paths:
         - $ref: '#/components/parameters/Reference'
       responses:
         '200':
-          description: State changes in order
+          description: State changes in chronological order
           content:
             application/json:
               schema:
@@ -339,6 +397,28 @@ paths:
                   $ref: '#/components/schemas/StateChange'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /payments/{reference}/retry:
+    post:
+      tags: [Support]
+      summary: Trigger status re-query for an UNKNOWN payment
+      operationId: retryUnknownPayment
+      description: >
+        Manually triggers the retry query against the biller for a payment stuck
+        in UNKNOWN (up to 3 total attempts before waiting for reconciliation).
+      parameters:
+        - $ref: '#/components/parameters/Reference'
+      responses:
+        '200':
+          description: Updated payment after re-query attempt
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /payments/{reference}/refund-requests:
     post:
@@ -420,6 +500,7 @@ paths:
       tags: [Callbacks]
       summary: Asynchronous result from TopUpNet
       operationId: topUpNetCallback
+      security: []
       description: A duplicate callback for a payment that is already final is ignored and logged.
       requestBody:
         required: true
@@ -436,7 +517,7 @@ paths:
   /admin/billers:
     post:
       tags: [Admin]
-      summary: Add a biller
+      summary: Add a biller with its services
       operationId: createBiller
       requestBody:
         required: true
@@ -459,7 +540,7 @@ paths:
   /admin/billers/{code}:
     put:
       tags: [Admin]
-      summary: Edit a biller
+      summary: Edit a biller or toggle its active status
       operationId: updateBiller
       parameters:
         - $ref: '#/components/parameters/BillerCode'
@@ -468,7 +549,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BillerCreate'
+              $ref: '#/components/schemas/BillerUpdate'
       responses:
         '200':
           description: Updated biller
@@ -479,36 +560,82 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /admin/billers/{code}/disable:
+  /admin/billers/{code}/services:
     post:
       tags: [Admin]
-      summary: Disable a biller
-      operationId: disableBiller
+      summary: Add a service to an existing biller
+      operationId: createBillerService
       parameters:
         - $ref: '#/components/parameters/BillerCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerServiceCreate'
       responses:
-        '204':
-          description: Biller disabled
+        '201':
+          description: Service added to biller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerService'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /admin/billers/{code}/services/{serviceCode}:
+    put:
+      tags: [Admin]
+      summary: Edit or enable/disable a biller service
+      operationId: updateBillerService
+      parameters:
+        - $ref: '#/components/parameters/BillerCode'
+        - $ref: '#/components/parameters/ServiceCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillerServiceUpdate'
+      responses:
+        '200':
+          description: Updated biller service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillerService'
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /admin/billers/{code}/enable:
-    post:
+  /admin/promotions:
+    put:
       tags: [Admin]
-      summary: Enable a biller
-      operationId: enableBiller
-      parameters:
-        - $ref: '#/components/parameters/BillerCode'
+      summary: Configure promotional zero-fee window for a chosen biller
+      operationId: configurePromotion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionConfig'
       responses:
-        '204':
-          description: Biller enabled
+        '200':
+          description: Promotion updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromotionConfig'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
 
   /admin/settings:
     get:
       tags: [Admin]
-      summary: List fee, limit and rule settings
+      summary: List fee, limit and velocity rule settings
       operationId: listSettings
       responses:
         '200':
@@ -678,7 +805,7 @@ paths:
   /reconciliation/differences/{id}/review:
     post:
       tags: [Reconciliation]
-      summary: Mark a difference as reviewed
+      summary: Mark a difference as reviewed and optionally resolve payment state
       operationId: reviewDifference
       parameters:
         - name: id
@@ -692,11 +819,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [note]
-              properties:
-                note:
-                  type: string
+              $ref: '#/components/schemas/DifferenceReviewRequest'
       responses:
         '200':
           description: Updated difference
@@ -706,8 +829,19 @@ paths:
                 $ref: '#/components/schemas/Difference'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
 components:
+  securitySchemes:
+    ActorHeader:
+      type: apiKey
+      in: header
+      name: X-Actor-Id
+      description: >
+        ID of the authenticated user (customer, agent, support, or admin) performing
+        the request. Recorded as actorId in audit logs for all state-changing actions.
+
   parameters:
     UserId:
       name: userId
@@ -730,6 +864,13 @@ components:
       schema:
         type: string
       example: ELECTRO
+    ServiceCode:
+      name: serviceCode
+      in: path
+      required: true
+      schema:
+        type: string
+      example: ELECTRICITY_BILL
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -781,6 +922,17 @@ components:
             $ref: '#/components/schemas/Error'
 
   schemas:
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        database:
+          type: string
+          enum: [UP, DOWN]
+
     Money:
       type: string
       pattern: '^-?\d+\.\d{2}$'
@@ -792,6 +944,13 @@ components:
       properties:
         error:
           type: string
+
+    AuditReasonRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          description: Optional justification recorded in the audit log
 
     Role:
       type: string
@@ -824,15 +983,22 @@ components:
         verificationLevel:
           type: string
           enum: [BASIC, VERIFIED]
+          nullable: true
+          description: Present for CUSTOMER and AGENT accounts
+        hasWallet:
+          type: boolean
         blocked:
           type: boolean
 
     BlockRequest:
       type: object
+      required: [reason]
       properties:
         minutes:
           type: integer
           minimum: 1
+          nullable: true
+          description: Null or omitted means indefinite block until unblocked
         reason:
           type: string
 
@@ -860,6 +1026,10 @@ components:
 
     LedgerEntry:
       type: object
+      description: >
+        Double-entry style ledger record. Signed amounts are used per bucket so that
+        the sum of entries in AVAILABLE equals available balance and the sum of
+        entries in HELD equals held balance.
       properties:
         id:
           type: integer
@@ -911,9 +1081,25 @@ components:
         name:
           type: string
           example: ElectroCo
-        serviceType:
+        active:
+          type: boolean
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillerService'
+
+    BillerService:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        serviceCode:
           type: string
-          example: ELECTRICITY
+          example: ELECTRICITY_BILL
+        name:
+          type: string
+          example: Monthly Electricity Bill
         feeType:
           type: string
           enum: [FIXED, PERCENT, TIERED]
@@ -923,16 +1109,42 @@ components:
           $ref: '#/components/schemas/Money'
         active:
           type: boolean
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/InputField'
 
     BillerCreate:
       type: object
-      required: [code, name, serviceType, feeType, minAmount, maxAmount]
+      required: [code, name]
       properties:
         code:
           type: string
         name:
           type: string
-        serviceType:
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillerServiceCreate'
+
+    BillerUpdate:
+      type: object
+      required: [name, active]
+      properties:
+        name:
+          type: string
+        active:
+          type: boolean
+        reason:
+          type: string
+
+    BillerServiceCreate:
+      type: object
+      required: [serviceCode, name, feeType, minAmount, maxAmount]
+      properties:
+        serviceCode:
+          type: string
+        name:
           type: string
         feeType:
           type: string
@@ -945,6 +1157,45 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/InputField'
+
+    BillerServiceUpdate:
+      type: object
+      required: [name, feeType, minAmount, maxAmount, active]
+      properties:
+        name:
+          type: string
+        feeType:
+          type: string
+          enum: [FIXED, PERCENT, TIERED]
+        minAmount:
+          $ref: '#/components/schemas/Money'
+        maxAmount:
+          $ref: '#/components/schemas/Money'
+        active:
+          type: boolean
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/InputField'
+        reason:
+          type: string
+
+    PromotionConfig:
+      type: object
+      required: [billerCode, startDate, endDate]
+      properties:
+        billerCode:
+          type: string
+          example: ELECTRO
+        startDate:
+          type: string
+          format: date-time
+        endDate:
+          type: string
+          format: date-time
+        active:
+          type: boolean
+          default: true
 
     InputField:
       type: object
@@ -962,9 +1213,11 @@ components:
 
     InquiryRequest:
       type: object
-      required: [billerCode, accountRef]
+      required: [billerCode, serviceCode, accountRef]
       properties:
         billerCode:
+          type: string
+        serviceCode:
           type: string
         accountRef:
           type: string
@@ -972,7 +1225,7 @@ components:
         amount:
           allOf:
             - $ref: '#/components/schemas/Money'
-          description: Only for billers without a fixed bill, such as mobile top-up
+          description: Only for services without a fixed bill, such as mobile top-up
 
     Quote:
       type: object
@@ -983,12 +1236,14 @@ components:
           $ref: '#/components/schemas/Money'
         fee:
           $ref: '#/components/schemas/Money'
+        promotionApplied:
+          type: boolean
         total:
           $ref: '#/components/schemas/Money'
 
     PaymentRequest:
       type: object
-      required: [userId, billerCode, accountRef]
+      required: [userId, billerCode, serviceCode, accountRef]
       properties:
         userId:
           type: integer
@@ -1001,10 +1256,19 @@ components:
           description: Set when an agent pays on behalf of the customer
         billerCode:
           type: string
+        serviceCode:
+          type: string
         accountRef:
           type: string
+        billNumber:
+          type: string
+          nullable: true
+          description: Optional bill reference returned from the inquiry quote
         amount:
-          $ref: '#/components/schemas/Money'
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          nullable: true
+          description: Required for variable-amount services like mobile top-up
 
     PaymentState:
       type: string
@@ -1026,6 +1290,8 @@ components:
           format: int64
           nullable: true
         billerCode:
+          type: string
+        serviceCode:
           type: string
         accountRef:
           type: string
@@ -1133,6 +1399,8 @@ components:
       properties:
         value:
           type: string
+        reason:
+          type: string
 
     DailyTotals:
       type: object
@@ -1204,6 +1472,21 @@ components:
         note:
           type: string
           nullable: true
+
+    DifferenceReviewRequest:
+      type: object
+      required: [reviewedBy, note]
+      properties:
+        reviewedBy:
+          type: integer
+          format: int64
+        note:
+          type: string
+        resolvePaymentState:
+          type: string
+          enum: [COMPLETED, FAILED]
+          nullable: true
+          description: Optional manual resolution for an UNKNOWN payment when confirmed by settlement
 
     ReconciliationReport:
       type: object
