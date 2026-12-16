@@ -88,8 +88,8 @@ erDiagram
         timestamp created_at
     }
     idempotency_keys {
+        bigint user_id PK "composite PK with key"
         varchar key PK
-        bigint user_id FK
         bigint payment_id FK
         varchar request_hash
         text stored_response
@@ -140,10 +140,11 @@ erDiagram
     }
     notifications {
         bigint id PK
-        bigint user_id FK
-        bigint payment_id FK "nullable"
+        bigint user_id "logical ref, no FK"
+        bigint payment_id "nullable, logical ref, no FK"
         bigint template_id FK
-        varchar channel
+        varchar event_id UK "deduplication key and it's unique composite with channel"
+        varchar channel 
         varchar status "PENDING, SENT, UNDELIVERED"
         int attempts
         varchar last_error
@@ -160,9 +161,18 @@ erDiagram
     }
 
     %% ---------- Reconciliation ----------
+    payment_snapshots {
+        bigint payment_id PK "logical ref, no FK"
+        int version "from payments.version, ignore if not newer"
+        varchar biller_reference
+        bigint biller_id "logical ref, no FK"
+        decimal amount
+        varchar state
+        timestamp updated_at
+    }
     settlement_files {
         bigint id PK
-        bigint biller_id FK
+        bigint biller_id "logical ref, no FK"
         date file_date
         varchar filename
         varchar status
@@ -177,8 +187,8 @@ erDiagram
     reconciliation_differences {
         bigint id PK
         bigint file_id FK
-        bigint payment_id FK
-        bigint reviewed_by FK "nullable"
+        bigint payment_id "nullable, logical ref, no FK"
+        bigint reviewed_by "nullable, logical ref, no FK"
         varchar difference_type "MISSING, STATUS_MISMATCH, AMOUNT_MISMATCH"
         varchar review_status
     }
@@ -186,7 +196,7 @@ erDiagram
     %% ---------- Cross-cutting and optional ----------
     audit_logs {
         bigint id PK
-        bigint actor_id FK
+        bigint actor_id "logical ref, no FK"
         varchar action
         varchar entity_type
         bigint entity_id
@@ -202,6 +212,17 @@ erDiagram
         bigint approved_by FK "nullable"
         varchar status
         varchar reason
+    }
+
+    %% ---------- Outbox Events ----------
+    outbox_events {
+        bigint id PK
+        varchar aggregate_type
+        bigint aggregate_id
+        varchar event_type
+        text payload
+        timestamp created_at
+        timestamp published_at "null until relayed"
     }
 
     %% ---------- Relationships ----------
@@ -226,18 +247,13 @@ erDiagram
     payments ||--o{ biller_requests : calls
     payments |o--o{ ledger_entries : creates
     payments ||--o| holds : reserves
-    payments ||--o{ notifications : triggers
-    users ||--o{ notifications : receives
     notification_templates ||--o{ notifications : formats
 
     users ||--o{ fraud_events : checked
     payments |o--o{ fraud_events : checked
 
-    billers ||--o{ settlement_files : sends
     settlement_files ||--o{ settlement_records : contains
     settlement_files ||--o{ reconciliation_differences : reports
-    payments ||--o{ reconciliation_differences : "differs in"
 
-    users |o--o{ audit_logs : performs
     payments ||--o{ refund_requests : "refund requested for"
     users ||--o{ refund_requests : requests
