@@ -18,3 +18,4 @@
 | 2026-12-17 | Haitham | code | Gemini Hydrogen | Generate all billers mentioned, implement all their APIs and required test cases | Generated, AquaCo, ElectroCo, NetCo, TopUpNet | Accepted |
 | 2026-12-17 | Haitham | code | Gemini Hydrogen | Generate payment inquiries api endpoints mentioned in the .openapi yaml file | Generated source codes and a unit test | Accepted |
 | 2026-12-17 | Haitham | code | Gemini Hydrogen | Generate APIs for System, Account, and Wallet endpoints | Generated | Accepted |
+| 2026-12-17 | Haitham | code | Gemini Hydrogen | Generate security apis mentioned in the .openapi yaml file | Generated source code, and a test unit | Accepted |
