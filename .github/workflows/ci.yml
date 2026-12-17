@@ -1,79 +1,114 @@
-name: CI
+name: CI/CD
 
 on:
   push:
-    branches: [main]
-    tags: ["phase-1", "final"]
-  pull_request:
-    branches: [main]
-
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
-jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out code
-        uses: actions/checkout@v4
+env:
+  JAVA_VERSION: "21"
 
-      - name: Set up Java 25
-        uses: actions/setup-java@v4
+jobs:
+  build-test:
+    name: Lint, build, test, coverage
+    runs-on: ubuntu-latest   # has Docker, which Testcontainers needs
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: ${{ env.JAVA_VERSION }}
           cache: maven
 
       - name: Make Maven wrapper executable
         run: chmod +x mvnw
 
-      - name: Lint (Checkstyle)
-        run: ./mvnw -B checkstyle:check
+      - name: Checkstyle
+        run: ./mvnw -B checkstyle:check -Dcheckstyle.config.location=checkstyle.xml -Dcheckstyle.consoleOutput=true
 
-      - name: Build and test (unit + integration)
-        run: ./mvnw -B verify
+      # verify = compile + unit tests + package + integration tests + JaCoCo report/check
+      - name: Build, test and check coverage
+        run: ./mvnw -B clean verify
 
-      - name: Upload coverage report
+      - name: Report domain coverage
+        run: |
+          CSV=target/site/jacoco-domain/jacoco.csv
+          test -f "$CSV" || { echo "::error::No domain coverage report found"; exit 1; }
+          awk -F, 'NR>1 { missed+=$8; covered+=$9 }
+            END {
+              total=missed+covered
+              if (total==0) { print "::error::No classes matched **/domain/**"; exit 1 }
+              printf "Domain line coverage: %.1f%% (%d/%d lines)\n", 100*covered/total, covered, total
+            }' "$CSV" | tee coverage.txt
+          cat coverage.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: jacoco-coverage-report
-          path: target/site/jacoco/
+          name: test-and-coverage-reports
+          path: |
+            target/site/jacoco/
+            target/site/jacoco-domain/
+            target/surefire-reports/
+            target/failsafe-reports/
           if-no-files-found: ignore
 
-  docker:
+  docker-build:
+    name: Build Docker image (no push)
+    needs: build-test
     runs-on: ubuntu-latest
-    needs: build-and-test
+    timeout-minutes: 20
     steps:
-      - name: Check out code
-        uses: actions/checkout@v4
-
-      - name: Validate docker-compose.yml
-        run: docker compose config --quiet
-
-      - name: Build Docker image
-        run: docker build -t paylink-app:ci .
-
-      - name: Smoke-test Docker Compose stack
-        run: |
-          docker compose up -d --wait
-          docker compose ps
-          docker compose down -v
+      - uses: actions/checkout@v7
+      - run: docker build --build-arg JAVA_VERSION=${{ env.JAVA_VERSION }} -t paylink:${{ github.sha }} .
 
   deploy:
-    runs-on: ubuntu-latest
-    needs: docker
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Deploy locally
+    needs: docker-build
+    if: github.ref == 'refs/heads/main'
+    runs-on: self-hosted   # team laptop or server with Docker Compose v2, bash and curl
+    timeout-minutes: 30
+    concurrency:
+      group: paylink-deploy
+      cancel-in-progress: false
+    env:
+      IMAGE_TAG: ${{ github.sha }}
     steps:
-      - name: Check out code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Deploy and verify health
+      - name: Remember the running image
+        id: previous
         run: |
-          docker compose up -d --build --wait
-          curl --fail --silent http://localhost:8000/api/health
-          docker compose down -v
+          CID=$(docker compose ps -q app)
+          if [ -n "$CID" ]; then
+            echo "image=$(docker inspect --format '{{.Config.Image}}' "$CID")" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy
+        run: docker compose up -d --build
+
+      - name: Health check
+        run: bash scripts/healthcheck.sh
+
+      - name: Show logs on failure
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --tail=150
+
+      - name: Roll back to the previous image
+        if: failure()
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.image }}
+        run: |
+          if [ -z "$PREVIOUS" ] || [ "$PREVIOUS" = "paylink:$IMAGE_TAG" ]; then
+            echo "::warning::No earlier image to roll back to"
+            exit 0
+          fi
+          echo "Rolling back to $PREVIOUS"
+          IMAGE_TAG="${PREVIOUS##*:}" docker compose up -d --no-build
+          bash scripts/healthcheck.sh

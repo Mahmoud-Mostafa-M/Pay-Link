@@ -1,41 +1,93 @@
+# Local development only: default credentials, ports bound to localhost.
+name: paylink
+
+x-env: &env
+  SERVER_PORT: "8000"
+  SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/paylink
+  SPRING_DATASOURCE_USERNAME: paylink
+  SPRING_DATASOURCE_PASSWORD: paylink
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_USERNAME: paylink
+  SPRING_RABBITMQ_PASSWORD: paylink
+
+x-service: &service
+  image: paylink:${IMAGE_TAG:-local}
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "wget", "-qO", "/dev/null", "http://localhost:8000/api/health"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 40s
+
+x-worker: &worker
+  <<: *service
+  pull_policy: never   # reuses the image built by "app"
+  depends_on:
+    app:
+      condition: service_healthy
+
 services:
-  db:
-    image: postgres:16-alpine
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-paylink}
-      POSTGRES_USER: ${POSTGRES_USER:-paylink}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paylink_dev}
-    ports:
-      - "5432:5432"
-    volumes:
-      - db_data:/var/lib/postgresql/data
+      POSTGRES_DB: paylink
+      POSTGRES_USER: paylink
+      POSTGRES_PASSWORD: paylink
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-paylink} -d ${POSTGRES_DB:-paylink}"]
+      test: ["CMD-SHELL", "pg_isready -U paylink -d paylink"]
       interval: 5s
-      timeout: 3s
-      retries: 10
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: paylink
+      RABBITMQ_DEFAULT_PASS: paylink
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes: ["rabbitmq-data:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
 
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *service
+    build: .
+    ports: ["127.0.0.1:8000:8000"]
     environment:
-      SERVER_PORT: 8000
-      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-paylink}
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-paylink}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-paylink_dev}
-      SPRING_FLYWAY_ENABLED: "true"
-    ports:
-      - "8000:8000"
+      <<: *env
+      PAYLINK_NOTIFICATION_ENABLED: "false"
+      PAYLINK_RECONCILIATION_ENABLED: "false"
     depends_on:
-      db:
+      postgres:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8000/api/health || exit 1"]
-      interval: 10s
-      timeout: 3s
-      start_period: 20s
-      retries: 6
+      rabbitmq:
+        condition: service_healthy
+
+  notification:
+    <<: *worker
+    environment:
+      <<: *env
+      PAYLINK_NOTIFICATION_ENABLED: "true"
+      PAYLINK_RECONCILIATION_ENABLED: "false"
+
+  reconciliation:
+    <<: *worker
+    environment:
+      <<: *env
+      PAYLINK_NOTIFICATION_ENABLED: "false"
+      PAYLINK_RECONCILIATION_ENABLED: "true"
 
 volumes:
-  db_data:
+  postgres-data:
+  rabbitmq-data:
