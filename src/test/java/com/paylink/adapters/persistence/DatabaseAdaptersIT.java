@@ -207,7 +207,7 @@ class DatabaseAdaptersIT {
 
         // Composite PK idempotency key (user_id, key)
         paymentAdapter.saveIdempotencyKey(new IdempotencyKeyRecord(
-                customer.id(), "idem-key-1", initiated.id(), "hash-xyz", "{"state":"INITIATED"}"));
+                customer.id(), "idem-key-1", initiated.id(), "hash-xyz", "{\"state\":\"INITIATED\"}"));
         Optional<IdempotencyKeyRecord> loadedKey = paymentAdapter.findIdempotencyKey(customer.id(), "idem-key-1");
         assertTrue(loadedKey.isPresent());
         assertEquals(initiated.id(), loadedKey.get().paymentId());
@@ -221,7 +221,7 @@ class DatabaseAdaptersIT {
                 initiated.version(), initiated.createdAt(), Instant.now());
 
         PaymentRecord savedCompleted = paymentAdapter.savePaymentTransitionAndOutbox(
-                completed, "INITIATED", "Confirmed", "PaymentCompleted", "{"paymentId":1}");
+                completed, "INITIATED", "Confirmed", "PaymentCompleted", "{\"paymentId\":1}");
 
         List<PaymentStateHistoryRecord> history = paymentAdapter.getStateHistory(initiated.id());
         assertEquals(2, history.size());
