@@ -22,7 +22,9 @@ users: Everyone who can log in: customers, agents, admins, support staff, and on
 
 **payment_state_history**: Every state change of a payment (Initiated → FundsHeld → SentToBiller → Completed, and so on), with the reason and time. Support uses it to see the full history of a payment (FR-20).
 
-**idempotency_keys**: Stops double charges. The app sends a unique key with each payment request. If the same key arrives again, PayLink finds the stored result here and returns it instead of creating a second payment (hard case 1).
+**idempotency_keys**: Stops double charges. The app sends a unique key per user (`user_id`, `key`) with each payment request. If the same key arrives again from that user, PayLink finds the stored result here and returns it instead of creating a second payment (hard case 1).
+
+**outbox_events**: Stores outgoing payment events (`PaymentCompleted`, `PaymentFailed`) in the exact same database transaction as the payment update. A background relay reads unpublished rows (`published_at` is null) and pushes them to the message broker so no event is ever lost if the broker restarts.
 
 ### Biller Integration
 
@@ -42,7 +44,7 @@ users: Everyone who can log in: customers, agents, admins, support staff, and on
 
 **notification_templates**: The message texts for each channel (SMS, EMAIL, PUSH) and event, such as "payment successful" or "payment failed: {reason}".
 
-**notifications**: Each message sent to a user. It tracks the status (PENDING, SENT, UNDELIVERED), the number of attempts and the last error. If the SMS provider is down, the payment still completes, and the message is retried 3 times and then marked UNDELIVERED (hard case 5).
+**notifications**: Each message sent to a user. It tracks the event ID and channel (to prevent duplicate sends), recipient contact info from the event, status (PENDING, SENT, UNDELIVERED), number of attempts, next retry time, and last error. If the SMS provider is down, the payment still completes, and the message is retried 3 times and then marked UNDELIVERED (hard case 5).
 
 Fraud Checks
 
@@ -50,11 +52,13 @@ Fraud Checks
 
 ### Reconciliation
 
+**payment_snapshots**: Reconciliation's own local copy of payment facts (reference, biller, amount, state, and payment `version`), updated from broker events. It ignores duplicate or out-of-order events whose version is not newer, allowing Reconciliation to compare against biller files without querying the core `payments` table directly.
+
 **settlement_files**: One row per daily file received from a biller (biller, date, filename, processing status).
 
 **settlement_records**: The lines inside a settlement file: the biller's reference, amount and status for each payment it received.
 
-**reconciliation_differences**: The mismatches found when settlement records are compared with payments. Examples are a payment the biller has but PayLink marked Failed (hard case 7), or a missing payment. Each has a review_status so support can resolve it.
+**reconciliation_differences**: The mismatches found when settlement records are compared with `payment_snapshots`. Examples are a payment the biller has but PayLink marked Failed (hard case 7), or a missing payment. Each has a review_status so support can resolve it.
 
 ### Cross-cutting and optional
 
@@ -72,6 +76,6 @@ For Sara's payment, the flow touches the tables in this order:
 4. `holds` and `ledger_entries` reserve the money.
 5. `idempotency_keys` protect against repeats.
 6. `biller_requests` log the call to ElectroCo.
-7. `payment_state_history` and `audit_logs` record every change.
-8. `notifications` send the SMS and push message.
-9. At night, `settlement_files` and `settlement_records` are compared against `payments`, and any differences go into `reconciliation_differences`.
+7. `payment_state_history`, `audit_logs`, and `outbox_events` record every change and queue the event for the message broker.
+8. `notifications` send the SMS and push message, while `payment_snapshots` saves Reconciliation's copy of the payment.
+9. At night, `settlement_files` and `settlement_records` are compared against `payment_snapshots`, and any differences go into `reconciliation_differences`.

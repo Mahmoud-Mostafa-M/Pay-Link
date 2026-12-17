@@ -1,19 +1,22 @@
-# PayLink - application image
+# syntax=docker/dockerfile:1
+ARG JAVA_VERSION=21
 
-# TODO: Use a different image for final project
-FROM alpine:latest
+FROM eclipse-temurin:${JAVA_VERSION}-jdk-alpine AS build
+WORKDIR /workspace
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml ./
+# strip Windows line endings so mvnw runs after a Windows checkout
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw
+COPY checkstyle.xml ./
+COPY src/ src/
+# tests run in CI, not during the image build
+RUN --mount=type=cache,target=/root/.m2 ./mvnw -B clean package -DskipTests
 
-WORKDIR /srv
-
-# Placeholder page so the empty application starts and answers on port 8000
-# RUN echo "PayLink is running (empty application)" > index.html
-
-# TODO: copy the source code or any related files here
-# TODO: build the binary here
-# TODO: better to have a non-root user
-# TODO: EXPOSE a port number
-
-RUN echo "Test..."
-
-# TODO: Placeholder start command: the JDK's built-in web server (no source code needed)
-CMD ["sleep", "5"]
+FROM eclipse-temurin:${JAVA_VERSION}-jre-alpine
+WORKDIR /app
+RUN addgroup -S paylink && adduser -S paylink -G paylink
+COPY --from=build /workspace/target/*.jar app.jar
+USER paylink
+ENV SERVER_PORT=8000
+EXPOSE 8000
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
