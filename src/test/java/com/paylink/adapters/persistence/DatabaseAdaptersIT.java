@@ -270,23 +270,25 @@ class DatabaseAdaptersIT {
 
     @Test
     void notificationsDeduplicationSnapshotsMonotonicVersioningAndAuditLogsShouldWork() {
+        PaymentRecord payment = initPayment("PL-NOTIF-01", new BigDecimal("350.00"), new BigDecimal("2.50"));
+
         // Notification deduplication by (event_id, channel)
         NotificationTemplateRecord tpl = notifAndReconAdapter.saveTemplate(
                 new NotificationTemplateRecord(null, "PAYMENT_OK", "SMS", "Paid {ref}"));
         NotificationRecord first = notifAndReconAdapter.createNotificationIfNotExists(
-                new NotificationRecord(null, customer.id(), 10L, tpl.id(), "evt-100", "SMS", "PENDING", 0, null));
+                new NotificationRecord(null, customer.id(), payment.id(), tpl.id(), "evt-100", "SMS", "PENDING", 0, null));
         NotificationRecord duplicate = notifAndReconAdapter.createNotificationIfNotExists(
-                new NotificationRecord(null, customer.id(), 10L, tpl.id(), "evt-100", "SMS", "PENDING", 0, null));
+                new NotificationRecord(null, customer.id(), payment.id(), tpl.id(), "evt-100", "SMS", "PENDING", 0, null));
         assertEquals(first.id(), duplicate.id());
 
         // Reconciliation payment_snapshots ignores older/duplicate versions (ADR-003)
         PaymentSnapshotRecord v2 = notifAndReconAdapter.upsertPaymentSnapshotIfNewer(
-                new PaymentSnapshotRecord(10L, 2, "PL-SNAP-01", electroBiller.id(),
+                new PaymentSnapshotRecord(payment.id(), 2, "PL-SNAP-01", electroBiller.id(),
                         new BigDecimal("352.50"), "COMPLETED", Instant.now()));
         assertEquals("COMPLETED", v2.state());
 
         PaymentSnapshotRecord staleV1 = notifAndReconAdapter.upsertPaymentSnapshotIfNewer(
-                new PaymentSnapshotRecord(10L, 1, "PL-SNAP-01", electroBiller.id(),
+                new PaymentSnapshotRecord(payment.id(), 1, "PL-SNAP-01", electroBiller.id(),
                         new BigDecimal("352.50"), "SENT_TO_BILLER", Instant.now()));
         assertEquals(2, staleV1.version());
         assertEquals("COMPLETED", staleV1.state());
@@ -297,17 +299,17 @@ class DatabaseAdaptersIT {
         notifAndReconAdapter.saveSettlementRecord(
                 new SettlementRecord(null, file.id(), "PL-SNAP-01", new BigDecimal("352.50"), "PAID"));
         notifAndReconAdapter.saveReconciliationDifference(
-                new ReconciliationDifferenceRecord(null, file.id(), 10L, null, "STATUS_MISMATCH", "OPEN"));
+                new ReconciliationDifferenceRecord(null, file.id(), payment.id(), null, "STATUS_MISMATCH", "OPEN"));
         assertEquals(1, notifAndReconAdapter.getReconciliationDifferences(file.id()).size());
 
         // Fraud event + Audit log
         notifAndReconAdapter.recordFraudEvent(
-                new FraudEventRecord(null, customer.id(), 10L, "VELOCITY_CHECK", "PASSED", Instant.now()));
+                new FraudEventRecord(null, customer.id(), payment.id(), "VELOCITY_CHECK", "PASSED", Instant.now()));
         assertEquals(1, notifAndReconAdapter.getUserFraudEvents(customer.id()).size());
 
         AuditLogRecord audit = notifAndReconAdapter.writeAuditLog(
-                customer.id(), "HOLD_FUNDS", "PAYMENT", 10L, "0.00", "352.50", "Customer payment");
-        assertEquals(1, notifAndReconAdapter.getAuditLogs("PAYMENT", 10L).size());
+                customer.id(), "HOLD_FUNDS", "PAYMENT", payment.id(), "0.00", "352.50", "Customer payment");
+        assertEquals(1, notifAndReconAdapter.getAuditLogs("PAYMENT", payment.id()).size());
         assertEquals("HOLD_FUNDS", audit.action());
     }
 
