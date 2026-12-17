@@ -1,27 +1,24 @@
 # =============================================================================
-# PayLink - Multi-stage Docker build (Java 21 + Spring Boot 4.2.0)
+# PayLink - Build Stage (Java 25 + Maven Wrapper)
 # =============================================================================
-FROM eclipse-temurin:21-jdk-alpine AS build
+FROM eclipse-temurin:25-jdk-alpine AS build
 
 WORKDIR /workspace
 
-# Copy Maven wrapper and pom.xml first for dependency layer caching
 COPY .mvn/ .mvn/
-COPY mvnw pom.xml checkstyle.xml ./
+COPY mvnw pom.xml ./
 RUN chmod +x mvnw && ./mvnw -B dependency:go-offline
 
-# Copy application source and package the executable Spring Boot JAR
 COPY src/ src/
 RUN ./mvnw -B package -DskipTests
 
 # =============================================================================
-# Runtime stage (minimal JRE + non-root user)
+# PayLink - Runtime Stage (Java 25 JRE + non-root user)
 # =============================================================================
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 
 WORKDIR /app
 
-# Install curl for container health checks and create a non-root system user
 RUN apk add --no-cache curl \
     && addgroup -S paylink \
     && adduser -S paylink -G paylink
