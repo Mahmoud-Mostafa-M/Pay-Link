@@ -106,17 +106,29 @@ public class NotificationAndReconciliationPersistenceAdapter {
             if (incoming.version() <= existing.version()) {
                 return existing;
             }
-            return snapshotRepo.save(new PaymentSnapshotRecord(
+            PaymentSnapshotRecord updated = new PaymentSnapshotRecord(
                     incoming.paymentId(),
                     incoming.version(),
                     incoming.billerReference(),
                     incoming.billerId(),
                     incoming.amount(),
                     incoming.state(),
-                    Instant.now()));
+                    Instant.now(),
+                    false);
+            return snapshotRepo.save(updated).asExisting();
         }
-        return snapshotRepo.save(incoming);
+        PaymentSnapshotRecord toInsert = new PaymentSnapshotRecord(
+                incoming.paymentId(),
+                incoming.version(),
+                incoming.billerReference(),
+                incoming.billerId(),
+                incoming.amount(),
+                incoming.state(),
+                incoming.updatedAt() != null ? incoming.updatedAt() : Instant.now(),
+                true);
+        return snapshotRepo.save(toInsert).asExisting();
     }
+
 
     public Optional<PaymentSnapshotRecord> findSnapshotByBillerReference(String billerReference) {
         return snapshotRepo.findByBillerReference(billerReference);
