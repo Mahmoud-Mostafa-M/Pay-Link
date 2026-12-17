@@ -208,9 +208,12 @@ public class AccountAndWalletService {
                 .orElseThrow(() -> new ResourceNotFoundException("Wallet not found for user: " + userId));
 
         List<LedgerEntryRecord> all = walletAdapter.getLedgerHistory(wallet.id()).stream()
-                .sorted(Comparator.comparing(LedgerEntryRecord::createdAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                .sorted(Comparator.comparing(
+							LedgerEntryRecord::createdAt,
+							Comparator.nullsLast(Comparator.naturalOrder()))
                         .reversed()
-                        .thenComparing(LedgerEntryRecord::id, Comparator.nullsLast(Comparator.reverseOrder())))
+                        .thenComparing(LedgerEntryRecord::id,
+							Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
 
         int fromIndex = page * size;
