@@ -1,26 +1,31 @@
 # =============================================================================
-# PayLink - CI/CD Workflow (Java 21 + Spring Boot + Testcontainers + Docker)
-# Runs on every push to main, submission tags, and pull requests.
+# PayLink - CI workflow (Phase 1 skeleton)
+# Runs on every push to main and on every pull request.
+# The project has no source code yet, so most steps are placeholders that
+# print a message and pass. Replace each placeholder as the project grows.
 # =============================================================================
 name: CI
 
 on:
   push:
     branches: [main]
-    tags: ["phase-1", "final"]
+    # TODO: add "tags: ['phase-1', 'final']" if the pipeline must also run on
+    #       the submission tags.
   pull_request:
     branches: [main]
 
+# Cancel an older run of the same branch when a new commit is pushed.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege for the default token.
 permissions:
   contents: read
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Build, lint, test (unit + Testcontainers PostgreSQL) and coverage
+  # 1. Build, lint and test
   # ---------------------------------------------------------------------------
   build-and-test:
     runs-on: ubuntu-latest
@@ -28,32 +33,42 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@v4
 
-      - name: Set up Java 21
+      # TODO: confirm the Java version with the team (must match the Dockerfile).
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-          cache: maven
+          # TODO: enable dependency caching once a build file exists:
+          #       cache: maven   (or: cache: gradle)
 
-      - name: Make Maven wrapper executable
-        run: chmod +x mvnw
+      - name: Build
+        run: echo "No source code yet - nothing to build"
+        # TODO: replace with the real build, for example:
+        #       ./mvnw -B package -DskipTests      (Maven)
+        #       ./gradlew build -x test            (Gradle)
 
-      - name: Lint (Checkstyle)
-        run: ./mvnw -B checkstyle:check
+      - name: Lint
+        run: echo "No source code yet - nothing to lint"
+        # TODO: replace with a real linter, for example Checkstyle or Spotless:
+        #       ./mvnw -B checkstyle:check
 
-      - name: Build and run tests (unit + Testcontainers integration)
-        run: ./mvnw -B verify
+      - name: Test
+        run: echo "No tests yet - placeholder passes"
+        # TODO: Phase 1 needs at least ONE real test running here.
+        # TODO: replace with the real test command, for example:
+        #       ./mvnw -B test
+        # TODO: later, run the integration tests against the database
+        #       (service container or docker compose).
 
-      - name: Upload JaCoCo coverage report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: jacoco-coverage-report
-          path: target/site/jacoco/
-          if-no-files-found: ignore
+      - name: Coverage report
+        run: echo "No coverage yet - placeholder"
+        # TODO (Phase 2): report line coverage with JaCoCo and fail the build
+        #       below 70% on the domain logic.
+        # TODO (Phase 2): upload the report with actions/upload-artifact.
 
   # ---------------------------------------------------------------------------
-  # 2. Validate Compose file, build Docker image, and verify stack health
+  # 2. Build the Docker image and check the compose file
   # ---------------------------------------------------------------------------
   docker:
     runs-on: ubuntu-latest
@@ -67,26 +82,25 @@ jobs:
 
       - name: Build the application image
         run: docker build -t paylink-app:ci .
-
-      - name: Smoke-test Docker Compose stack
-        run: |
-          docker compose up -d --wait
-          docker compose ps
-          docker compose down -v
+        # TODO (Phase 2): also build the images of the mock billers and the
+        #       other runnable components (one Dockerfile each).
+        # TODO (Phase 2): decide whether to push images to a registry
+        #       (for example GitHub Container Registry).
 
   # ---------------------------------------------------------------------------
-  # 3. Deploy stack (main branch pushes only)
+  # 3. Deploy the stack locally (main branch only)
   # ---------------------------------------------------------------------------
   deploy:
     runs-on: ubuntu-latest
     needs: docker
+    # Runs only on a push to main, never on pull requests.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
-      - name: Check out the code
-        uses: actions/checkout@v4
-
-      - name: Tag release image and verify compose deployment
-        run: |
-          docker compose up -d --build --wait
-          curl --fail --silent http://localhost:8000/api/health
-          docker compose down -v
+      - name: Deploy (placeholder)
+        run: echo "Deployment not set up yet - placeholder"
+        # TODO (Phase 2): run on a self-hosted runner (or a team laptop) and
+        #       start the stack:  docker compose up -d --build
+        # TODO (Phase 2): add a health check after the deploy, for example
+        #       curl --fail http://localhost:8000/health
+        # TODO (Phase 2): document and automate a rollback step (redeploy the
+        #       previous image or tag if the health check fails).
