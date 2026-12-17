@@ -44,8 +44,7 @@ public class TopUpNetAdapter implements BillerGatewayPort {
         return new BillerInquiryResult(true, "TOPUP-" + command.accountRef(), command.amount(), null);
     }
 
-    @Override
-    public BillerPaymentResult pay(BillerPaymentCommand command) {
+    @Override public BillerPaymentResult pay(BillerPaymentCommand command) {
         try {
             @SuppressWarnings("unchecked")
             Map<String, Object> response = restClient.post()
@@ -64,7 +63,8 @@ public class TopUpNetAdapter implements BillerGatewayPort {
                         BillerPaymentResult.Status.UNKNOWN, null, null, "Empty response from TopUpNet");
             }
             String billerRef = response.get("billerRef") != null ? String.valueOf(response.get("billerRef")) : null;
-            return new BillerPaymentResult(BillerPaymentResult.Status.PENDING_ASYNC, billerRef, response.toString(), null);
+            return new BillerPaymentResult(
+					BillerPaymentResult.Status.PENDING_ASYNC, billerRef, response.toString(), null);
         } catch (ResourceAccessException ex) {
             return new BillerPaymentResult(
                     BillerPaymentResult.Status.UNKNOWN, null, null, "TopUpNet timeout after 10s");
