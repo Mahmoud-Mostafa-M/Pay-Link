@@ -2,8 +2,12 @@ package com.paylink.adapters.web;
 
 import com.paylink.adapters.web.dto.AccountResponse;
 import com.paylink.adapters.web.dto.AuditReasonRequest;
+import com.paylink.adapters.web.dto.BalanceResponse;
+import com.paylink.adapters.web.dto.LedgerEntryResponse;
 import com.paylink.adapters.web.dto.RegisterRequest;
+import com.paylink.adapters.web.dto.TopUpRequest;
 import com.paylink.application.AccountAndWalletService;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +16,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -60,5 +65,25 @@ public class AccountController {
             @RequestBody AuditReasonRequest request) {
         String reason = request != null ? request.reason() : null;
         return ResponseEntity.ok(accountAndWalletService.unblockAccount(userId, actorId, reason));
+    }
+
+    @GetMapping("/{userId}/wallet")
+    public ResponseEntity<BalanceResponse> getWallet(@PathVariable Long userId) {
+        return ResponseEntity.ok(accountAndWalletService.getWallet(userId));
+    }
+
+    @PostMapping("/{userId}/topup")
+    public ResponseEntity<BalanceResponse> topUpWallet(
+            @PathVariable Long userId,
+            @RequestBody TopUpRequest request) {
+        return ResponseEntity.ok(accountAndWalletService.topUpWallet(userId, request));
+    }
+
+    @GetMapping("/{userId}/transactions")
+    public ResponseEntity<List<LedgerEntryResponse>> listTransactions(
+            @PathVariable Long userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(accountAndWalletService.listTransactions(userId, page, size));
     }
 }
