@@ -165,14 +165,18 @@ public class PaymentService {
                 totalAmount,
                 "INITIATED",
                 null,
-                0L,
+                0,
                 now,
                 now);
 
         PaymentRecord saved = paymentAdapter.savePaymentTransitionAndOutbox(
                 initiated, null, "Payment initiated", "PaymentInitiated",
                 "{\"reference\":\"" + reference + "\"}");
-        paymentAdapter.saveIdempotencyKey(request.userId(), idempotencyKey.trim(), saved.id());
+        paymentAdapter.saveIdempotencyKey(
+				new IdempotencyKeyRecord(
+					request.userId(),
+					idempotencyKey.trim(),
+					saved.id()));
 
         // Reserve funds (FR-5: atomic row-level lock)
         try {
