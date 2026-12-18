@@ -12,12 +12,15 @@ private Fee fee;
 private BigDecimal total;
 private PaymentState state;
 
-Payment(BigDecimal billAmount, Fee fee, BigDecimal propertiesField){
+Payment(BigDecimal billAmount, Fee fee, BigDecimal propertiesField, BigDecimal minPayment, BigDecimal maxPayment){
     this.billAmount = billAmount;
     state = PaymentState.INITIATED;
     this.fee = fee;
     fee.calcFee(propertiesField);
     total = billAmount.add(fee.getAmount());
+    if(-1==total.compareTo(minPayment) || 1==total.compareTo(maxPayment)){
+        throw new IllegalArgumentException();
+    }
 
 }
 

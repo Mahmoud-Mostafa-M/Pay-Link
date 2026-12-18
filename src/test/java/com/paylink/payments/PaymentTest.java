@@ -12,12 +12,14 @@ import static org.mockito.Mockito.when;
 
 public class PaymentTest {
     @ParameterizedTest
-    @ValueSource(strings = {"4","11000"})
-    void PaymentShouldThrowIllegalArgumentWhenBillAmountNotInRange(BigDecimal billAmount){
+    @ValueSource(strings = {"1","11000"})
+    void PaymentShouldThrowIllegalArgumentWhenPaymentTotalNotInRange(BigDecimal billAmount){
         Fee fee = mock(Fee.class);
-        when(fee.calcFee(new BigDecimal("2.5"))).thenReturn(new BigDecimal("2.5"));
+        when(fee.getAmount()).thenReturn(new BigDecimal("2.5"));
         BigDecimal propertiesFieldForFee = new BigDecimal("2.5");
-        assertThrows(IllegalArgumentException.class, () -> new Payment(billAmount,fee, propertiesFieldForFee));
+        BigDecimal minPayment = new BigDecimal("5");
+        BigDecimal maxPayment = new BigDecimal("10000");
+        assertThrows(IllegalArgumentException.class, () -> new Payment(billAmount,fee, propertiesFieldForFee, minPayment, maxPayment));
     }
 
 
