@@ -142,5 +142,24 @@ public class PaymentPersistenceAdapter {
                 rs.getLong("payment_id"),
                 rs.getString("request_hash"),
                 rs.getString("stored_response"));
+	}
+
+	public Optional<PaymentRecord> findByIdempotencyKey(Long userId, String key) {
+        return findIdempotencyKey(userId, key)
+                .flatMap(record -> paymentRepo.findById(record.paymentId()));
+    }
+
+    public List<PaymentRecord> findPayments(Long userId, String state) {
+        if (state != null && !state.isBlank()) {
+            return jdbcTemplate.query(
+                    "SELECT * FROM payments.payments WHERE user_id = ? AND state = ? ORDER BY id DESC",
+                    new org.springframework.jdbc.core.DataClassRowMapper<>(PaymentRecord.class),
+                    userId,
+                    state);
+        }
+        return jdbcTemplate.query(
+                "SELECT * FROM payments.payments WHERE user_id = ? ORDER BY id DESC",
+                new org.springframework.jdbc.core.DataClassRowMapper<>(PaymentRecord.class),
+                userId);
     }
 }

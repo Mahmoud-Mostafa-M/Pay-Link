@@ -102,5 +102,9 @@ public class CatalogAndFeesPersistenceAdapter {
     @Transactional
     public void upsertSetting(String key, String value) {
         appSettingRepo.save(new AppSettingRecord(key, value));
+	}
+
+	public Optional<BillerRecord> findBillerById(Long id) {
+        return billerRepo.findById(id);
     }
 }
