@@ -3,9 +3,12 @@ package com.paylink.application;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -16,12 +19,15 @@ import com.paylink.adapters.persistence.PaymentPersistenceAdapter;
 import com.paylink.adapters.persistence.WalletPersistenceAdapter;
 import com.paylink.adapters.persistence.entity.BillerRecord;
 import com.paylink.adapters.persistence.entity.HoldRecord;
+import com.paylink.adapters.persistence.entity.NotificationRecord;
 import com.paylink.adapters.persistence.entity.PaymentRecord;
 import com.paylink.adapters.persistence.entity.UserRecord;
 import com.paylink.adapters.persistence.entity.WalletRecord;
 import com.paylink.adapters.web.dto.CreatePaymentRequest;
 import com.paylink.application.fraud.FraudCheckChain;
+import com.paylink.application.notification.NotificationChannelPort;
 import com.paylink.application.notification.PaymentOutcomeEvent;
+import com.paylink.application.notification.PaymentOutcomeObserver;
 import com.paylink.application.port.out.BillerGatewayFactory;
 import com.paylink.application.port.out.BillerGatewayPort;
 import com.paylink.application.port.out.BillerGatewayPort.BillerPaymentResult;
@@ -36,6 +42,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 
 class PaymentServiceFlowTest {
@@ -77,8 +84,8 @@ class PaymentServiceFlowTest {
             return payment != null && payment.reference().equals(invocation.getArgument(0))
                     ? Optional.of(payment) : Optional.empty();
         });
-        when(wallet.holdFunds(anyLong(), anyLong(), any())).thenReturn(
-                new HoldRecord(1L, 2L, 20L, new BigDecimal("102.50"), "ACTIVE"));
+        when(wallet.tryHoldFunds(anyLong(), anyLong(), any())).thenReturn(Optional.of(
+            new HoldRecord(1L, 2L, 20L, new BigDecimal("102.50"), "ACTIVE")));
         when(fraud.evaluate(any())).thenReturn(Optional.empty());
         service = new PaymentService(
                 new BillerGatewayFactory(List.of(gateway)),
@@ -102,12 +109,16 @@ class PaymentServiceFlowTest {
 
     @Test
     void failedBillerPaymentShouldReleaseAndRefundHeldFunds() {
-        when(gateway.pay(any())).thenReturn(outcome(BillerPaymentResult.Status.FAILED, "Rejected"));
+        String failureReason = "AquaCo error code 42: overpayment refused";
+        when(gateway.pay(any())).thenReturn(outcome(BillerPaymentResult.Status.FAILED, failureReason));
         var held = service.createPayment("idem-2", request("100.00"));
         var refunded = service.confirmPayment(held.reference());
         assertEquals("REFUNDED", refunded.state());
         verify(wallet).releaseHold(20L);
-        verify(events).publishEvent(any(PaymentOutcomeEvent.class));
+        ArgumentCaptor<PaymentOutcomeEvent> event = ArgumentCaptor.forClass(PaymentOutcomeEvent.class);
+        verify(events).publishEvent(event.capture());
+        assertEquals("FAILED", event.getValue().state());
+        assertEquals(failureReason, event.getValue().reason());
     }
 
     @Test
@@ -119,6 +130,72 @@ class PaymentServiceFlowTest {
 
         when(gateway.queryStatus(held.reference())).thenReturn(outcome(BillerPaymentResult.Status.COMPLETED, null));
         assertEquals("COMPLETED", service.retryQuery(held.reference()).state());
+    }
+
+    @Test
+    void billerTimeoutExceptionShouldLeavePaymentUnknownAndNotifyProcessing() {
+        when(gateway.pay(any())).thenThrow(new IllegalStateException("request timed out after 10 seconds"));
+
+        var held = service.createPayment("idem-timeout", request("100.00"));
+        var result = service.confirmPayment(held.reference());
+
+        assertEquals("UNKNOWN", result.state());
+        verify(wallet, never()).releaseHold(anyLong());
+        ArgumentCaptor<PaymentOutcomeEvent> event = ArgumentCaptor.forClass(PaymentOutcomeEvent.class);
+        verify(events).publishEvent(event.capture());
+        assertEquals("UNKNOWN", event.getValue().state());
+        assertEquals("Payment is still being processed", event.getValue().reason());
+    }
+
+    @Test
+    void smsOutageMustNotFailCompletedPaymentAndEventuallyMarksSmsUndelivered() {
+        when(gateway.pay(any())).thenReturn(outcome(BillerPaymentResult.Status.COMPLETED, null));
+        NotificationAndReconciliationPersistenceAdapter notificationPersistence =
+                mock(NotificationAndReconciliationPersistenceAdapter.class);
+        NotificationChannelPort sms = mock(NotificationChannelPort.class);
+        NotificationChannelPort push = mock(NotificationChannelPort.class);
+        when(sms.channel()).thenReturn("SMS");
+        when(push.channel()).thenReturn("PUSH");
+        doThrow(new IllegalStateException("SMS provider offline")).when(sms).send(anyString(), anyString());
+        AtomicReference<NotificationRecord> smsRecord = new AtomicReference<>();
+        when(notificationPersistence.createNotificationIfNotExists(any())).thenAnswer(invocation -> {
+            NotificationRecord record = invocation.getArgument(0);
+            NotificationRecord persisted = new NotificationRecord(
+                    "SMS".equals(record.channel()) ? 1L : 2L, record.userId(), record.paymentId(),
+                    record.templateId(), record.eventId(), record.channel(), record.status(), record.attempts(),
+                    record.lastError(), record.payload());
+            if ("SMS".equals(persisted.channel())) {
+                smsRecord.set(persisted);
+            }
+            return persisted;
+        });
+        when(notificationPersistence.updateNotification(any())).thenAnswer(invocation -> {
+            NotificationRecord updated = invocation.getArgument(0);
+            if ("SMS".equals(updated.channel())) {
+                smsRecord.set(updated);
+            }
+            return updated;
+        });
+        when(notificationPersistence.findRetryableNotifications(anyInt())).thenAnswer(invocation -> {
+            NotificationRecord pending = smsRecord.get();
+            return pending != null && "PENDING".equals(pending.status()) ? List.of(pending) : List.of();
+        });
+        PaymentOutcomeObserver observer = new PaymentOutcomeObserver(notificationPersistence, List.of(sms, push));
+        doAnswer(invocation -> {
+            observer.onPaymentOutcome(invocation.getArgument(0));
+            return null;
+        }).when(events).publishEvent(any(PaymentOutcomeEvent.class));
+
+        var held = service.createPayment("idem-sms-outage", request("100.00"));
+        var completed = service.confirmPayment(held.reference());
+        observer.retryPendingNotifications();
+        observer.retryPendingNotifications();
+
+        assertEquals("COMPLETED", completed.state());
+        assertEquals("UNDELIVERED", smsRecord.get().status());
+        assertEquals(3, smsRecord.get().attempts());
+        assertEquals("SMS provider offline", smsRecord.get().lastError());
+        verify(push).send("5", "Payment " + held.reference() + " for EGP 102.50 is COMPLETED.");
     }
 
     @Test

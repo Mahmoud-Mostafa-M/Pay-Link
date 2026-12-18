@@ -73,6 +73,8 @@ class PaymentOutcomeObserverTest {
         assertEquals("UNDELIVERED", undelivered.status());
         assertEquals(3, undelivered.attempts());
         assertEquals("gateway down", undelivered.lastError());
+        verify(sms, org.mockito.Mockito.times(3))
+            .send("7", "Payment PL-31 for EGP 102.50 is FAILED: declined");
         verify(push).send("7", "Payment PL-31 for EGP 102.50 is FAILED: declined");
     }
 

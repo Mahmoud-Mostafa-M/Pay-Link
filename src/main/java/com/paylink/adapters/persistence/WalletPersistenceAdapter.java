@@ -102,6 +102,13 @@ public class WalletPersistenceAdapter {
      */
     @Transactional
     public HoldRecord holdFunds(Long userId, Long paymentId, BigDecimal amount) {
+        return tryHoldFunds(userId, paymentId, amount)
+                .orElseThrow(() -> new IllegalStateException("Insufficient available funds"));
+    }
+
+    /** Holds funds when available; insufficiency is returned without poisoning an enclosing transaction. */
+    @Transactional
+    public Optional<HoldRecord> tryHoldFunds(Long userId, Long paymentId, BigDecimal amount) {
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Hold amount must be positive");
         }
@@ -110,8 +117,7 @@ public class WalletPersistenceAdapter {
 
         BigDecimal available = getAvailableBalance(wallet.id());
         if (available.compareTo(amount) < 0) {
-            throw new IllegalStateException("Insufficient available funds: available=" + available
-                    + ", required=" + amount);
+            return Optional.empty();
         }
 
         Instant now = Instant.now();
@@ -122,7 +128,7 @@ public class WalletPersistenceAdapter {
                 null, wallet.id(), paymentId, "HOLD", amount, "HELD",
                 "Reserve funds for payment", now));
 
-        return holdRepo.save(new HoldRecord(null, wallet.id(), paymentId, amount, "ACTIVE"));
+        return Optional.of(holdRepo.save(new HoldRecord(null, wallet.id(), paymentId, amount, "ACTIVE")));
     }
 
     /**

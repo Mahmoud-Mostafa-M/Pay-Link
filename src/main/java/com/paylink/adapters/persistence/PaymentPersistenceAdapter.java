@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCallback;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -103,6 +104,17 @@ public class PaymentPersistenceAdapter {
                 userId,
                 key);
         return results.stream().findFirst();
+    }
+
+    /** Serializes concurrent claims for the same key until the caller's transaction commits. */
+    public void lockIdempotencyKey(Long userId, String key) {
+        jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
+                (PreparedStatementCallback<Void>) statement -> {
+                    statement.setString(1, String.valueOf(userId));
+                    statement.setString(2, key);
+                    statement.execute();
+                    return null;
+                });
     }
 
     @Transactional

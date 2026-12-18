@@ -32,10 +32,14 @@ import com.paylink.fees.FeeStrategyFactory;
 import com.paylink.payments.PaymentState;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -137,6 +141,7 @@ public class PaymentService {
         }
 
         // FR-10: Check idempotency key first
+        paymentAdapter.lockIdempotencyKey(request.userId(), idempotencyKey.trim());
         Optional<PaymentRecord> existing = paymentAdapter.findByIdempotencyKey(request.userId(), idempotencyKey.trim());
         if (existing.isPresent()) {
             return toResponse(existing.get());
@@ -188,7 +193,7 @@ public class PaymentService {
                 totalAmount,
                 "INITIATED",
                 null,
-                0,
+                null,
                 now,
                 now);
 
@@ -200,7 +205,7 @@ public class PaymentService {
 					request.userId(),
 					idempotencyKey.trim(),
 					saved.id(),
-					null, null));
+                    requestHash(request), null));
 
     long velocityWindow = settingLong("fraud.velocity.window_seconds", 60L);
     int maxPayments = Math.toIntExact(settingLong("fraud.velocity.max_payments", 5L));
@@ -230,12 +235,11 @@ public class PaymentService {
     }
 
         // Reserve funds (FR-5: atomic row-level lock)
-        try {
-            walletAdapter.holdFunds(request.userId(), saved.id(), totalAmount);
-        } catch (IllegalStateException ex) {
-            PaymentRecord rejected = withState(saved, "REJECTED", ex.getMessage());
+        if (walletAdapter.tryHoldFunds(request.userId(), saved.id(), totalAmount).isEmpty()) {
+            String insufficientFunds = "Insufficient available funds";
+            PaymentRecord rejected = withState(saved, "REJECTED", insufficientFunds);
             PaymentRecord savedRejected = paymentAdapter.savePaymentTransitionAndOutbox(
-                    rejected, "INITIATED", "Insufficient funds", "PaymentRejected",
+                    rejected, "INITIATED", insufficientFunds, "PaymentRejected",
                     "{\"paymentId\":" + saved.id() + ",\"reference\":\"" + reference + "\"}");
             return toResponse(savedRejected);
         }
@@ -414,10 +418,14 @@ public class PaymentService {
                     "Released held funds", "PaymentRefunded",
                     "{\"paymentId\":" + current.id() + ",\"reference\":\"" + current.reference() + "\"}");
             }
-            case UNKNOWN -> paymentAdapter.savePaymentTransitionAndOutbox(
+            case UNKNOWN -> {
+                PaymentRecord unknown = paymentAdapter.savePaymentTransitionAndOutbox(
                     withState(current, "UNKNOWN", result.errorMessage()), current.state(),
                     "Biller timeout/unknown; funds remain held", "PaymentUnknown",
                     "{\"paymentId\":" + current.id() + ",\"reference\":\"" + current.reference() + "\"}");
+                publishOutcome(unknown, "UNKNOWN", "Payment is still being processed");
+                yield unknown;
+            }
             case PENDING_ASYNC -> current;
         };
     }
@@ -515,6 +523,19 @@ public class PaymentService {
             return "0.00";
         }
         return value.setScale(2, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    private String requestHash(CreatePaymentRequest request) {
+        String canonical = String.join("|", String.valueOf(request.userId()), String.valueOf(request.agentId()),
+                String.valueOf(request.billerCode()), String.valueOf(request.serviceCode()),
+                String.valueOf(request.accountRef()), String.valueOf(request.billNumber()),
+                String.valueOf(request.amount()));
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(canonical.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is not available", ex);
+        }
     }
 
     private boolean isBlank(String value) {

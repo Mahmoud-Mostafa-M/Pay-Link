@@ -8,6 +8,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 /**
  * ElectroCo outbound adapter (Electricity - REST/JSON).
@@ -99,6 +100,9 @@ public class ElectroCoAdapter implements BillerGatewayPort {
         } catch (ResourceAccessException ex) {
             return new BillerPaymentResult(
                     BillerPaymentResult.Status.UNKNOWN, null, null, "ElectroCo timeout after 10s");
+        } catch (RestClientException ex) {
+            return new BillerPaymentResult(
+                BillerPaymentResult.Status.UNKNOWN, null, null, "ElectroCo response unavailable");
         } catch (Exception ex) {
             return new BillerPaymentResult(
                     BillerPaymentResult.Status.FAILED, null, null, "ElectroCo error: " + ex.getMessage());

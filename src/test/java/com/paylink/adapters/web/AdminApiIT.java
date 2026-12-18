@@ -19,6 +19,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.mock.web.MockMultipartFile;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -234,6 +235,44 @@ class AdminApiIT {
                         .content("{\"billerCode\":\"ELECTRO\",\"startDate\":\"2026-12-31\","
                                 + "\"endDate\":\"2026-12-01\"}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void settlementPaidForFailedPaymentShouldBeFlaggedForSupportReview() throws Exception {
+        createBiller("ELECTRO", "ElectroCo");
+        MvcResult account = mockMvc.perform(post("/api/accounts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Settlement Customer\",\"phone\":\"01044440001\","
+                                + "\"role\":\"CUSTOMER\"}"))
+                .andExpect(status().isCreated()).andReturn();
+        long userId = objectMapper.readTree(account.getResponse().getContentAsString()).get("id").asLong();
+        long billerId = jdbcTemplate.queryForObject(
+                "SELECT id FROM catalog.billers WHERE code='ELECTRO'", Long.class);
+        jdbcTemplate.update("INSERT INTO payments.payments(reference,user_id,biller_id,service_code,account_ref,"
+                        + "bill_number,bill_amount,fee_amount,total_amount,state,failure_reason) "
+                        + "VALUES ('PL-SETTLE-FAILED',?,?, 'ELECTRICITY','METER-1','BILL-1',100.00,2.50,"
+                        + "102.50,'FAILED','Biller rejected payment')",
+                userId, billerId);
+        MockMultipartFile csv = new MockMultipartFile(
+                "file", "settlement.csv", "text/csv", "reference,amount,status\nPL-SETTLE-FAILED,102.50,PAID\n"
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/reconciliation/settlement-files")
+                        .file(csv)
+                        .param("billerCode", "ELECTRO")
+                        .param("fileDate", "2026-12-18"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recordsInFile").value(1))
+                .andExpect(jsonPath("$.matched").value(0))
+                .andExpect(jsonPath("$.differences[0].paymentReference").value("PL-SETTLE-FAILED"))
+                .andExpect(jsonPath("$.differences[0].differenceType").value("STATUS_MISMATCH"))
+                .andExpect(jsonPath("$.differences[0].reviewStatus").value("OPEN"));
+
+        mockMvc.perform(get("/api/reconciliation/differences?reviewStatus=OPEN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].paymentReference").value("PL-SETTLE-FAILED"))
+                .andExpect(jsonPath("$[0].differenceType").value("STATUS_MISMATCH"));
     }
 
     private void createBiller(String code, String name) throws Exception {
