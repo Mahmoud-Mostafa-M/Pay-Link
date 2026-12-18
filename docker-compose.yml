@@ -68,10 +68,19 @@ services:
       <<: *env
       PAYLINK_NOTIFICATION_ENABLED: "false"
       PAYLINK_RECONCILIATION_ENABLED: "false"
+      PAYLINK_BILLERS_ELECTRO_BASE_URL: "http://electroco:8101"
+      PAYLINK_BILLERS_AQUACO_BASE_URL: "http://aquaco:8102"
+      PAYLINK_BILLERS_TOPUPNET_BASE_URL: "http://topupnet:8103"
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      electroco:
+        condition: service_healthy
+      aquaco:
+        condition: service_healthy
+      topupnet:
         condition: service_healthy
 
   notification:
@@ -87,6 +96,51 @@ services:
       <<: *env
       PAYLINK_NOTIFICATION_ENABLED: "false"
       PAYLINK_RECONCILIATION_ENABLED: "true"
+
+  electroco:
+    build:
+      context: ./mock_servers
+      dockerfile: Dockerfile
+      args:
+        BILLER: electroco
+    environment:
+      BILLER: electroco
+    ports: ["127.0.0.1:8101:8101"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8101/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  aquaco:
+    build:
+      context: ./mock_servers
+      dockerfile: Dockerfile
+      args:
+        BILLER: aquaco
+    environment:
+      BILLER: aquaco
+    ports: ["127.0.0.1:8102:8102"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8102/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  topupnet:
+    build:
+      context: ./mock_servers
+      dockerfile: Dockerfile
+      args:
+        BILLER: topupnet
+    environment:
+      BILLER: topupnet
+    ports: ["127.0.0.1:8103:8103"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8103/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
 volumes:
   postgres-data:
