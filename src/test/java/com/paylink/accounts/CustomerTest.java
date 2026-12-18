@@ -29,7 +29,7 @@ class CustomerTest {
 
             customer.updateRemainingDailyLimit(paymentTotal);
 
-        assertEquals(new BigDecimal("1800.00"), customer.getRemainingDailyLimit());
+        assertEquals(new BigDecimal("3800.00"), customer.getRemainingDailyLimit());
         assertEquals(TODAY, customer.getDailyLimitLastReset());
     }
 
@@ -58,7 +58,7 @@ class CustomerTest {
                 "hashed-secret",
                 PROPERTIES
         );
-        BigDecimal paymentTotal = new BigDecimal("750.00");
+        BigDecimal paymentTotal = new BigDecimal("5000.00");
         customer.updateRemainingDailyLimit(paymentTotal);
 
         assertEquals(0, BigDecimal.ZERO.compareTo(customer.getRemainingDailyLimit()));
@@ -72,13 +72,13 @@ class CustomerTest {
                 "hashed-secret",
                 PROPERTIES
         );
-        BigDecimal paymentTotal = new BigDecimal("5000.00");
+        BigDecimal paymentTotal = new BigDecimal("5000.01");
 
         assertThrows(
                 IllegalArgumentException.class,
                 () -> customer.updateRemainingDailyLimit(paymentTotal)
         );
-        assertEquals(new BigDecimal("2000.00"), customer.getRemainingDailyLimit());
+        assertEquals(new BigDecimal("5000.00"), customer.getRemainingDailyLimit());
         assertEquals(TODAY, customer.getDailyLimitLastReset());
     }
 
@@ -94,7 +94,7 @@ class CustomerTest {
 
         customer.updateRemainingDailyLimit(paymentTotal);
 
-        assertEquals(new BigDecimal("10500.00"), customer.getRemainingDailyLimit());
+        assertEquals(new BigDecimal("25500.00"), customer.getRemainingDailyLimit());
         assertEquals(TODAY, customer.getDailyLimitLastReset());
     }
 
@@ -126,7 +126,7 @@ class CustomerTest {
                 PROPERTIES
         );
         customer.upgrade();
-        BigDecimal paymentTotal = new BigDecimal("12500.00");
+        BigDecimal paymentTotal = new BigDecimal("30000.00");
 
         customer.updateRemainingDailyLimit(paymentTotal);
 
@@ -142,13 +142,13 @@ class CustomerTest {
                 PROPERTIES
         );
         customer.upgrade();
-        BigDecimal paymentTotal = new BigDecimal("5000.00");
+        BigDecimal paymentTotal = new BigDecimal("30000.01");
 
         assertThrows(
                 IllegalArgumentException.class,
                 () -> customer.updateRemainingDailyLimit(paymentTotal)
         );
-        assertEquals(new BigDecimal("2000.00"), customer.getRemainingDailyLimit());
+        assertEquals(new BigDecimal("30000.00"), customer.getRemainingDailyLimit());
         assertEquals(TODAY, customer.getDailyLimitLastReset());
     }
 
