@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 
 class FixedFee extends Fee {
     @Override
-    public void calcFee(BigDecimal propertiesField){
-        amount = propertiesField;
+    public BigDecimal calcFee(BigDecimal propertiesField){
+        return amount = propertiesField;
     }
 }

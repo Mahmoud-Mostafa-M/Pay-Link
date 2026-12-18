@@ -8,8 +8,12 @@ class PercentageFee extends Fee {
         this.billAmount = billAmount;
     }
     @Override
-    public void calcFee(BigDecimal propertiesField){
-        propertiesField.movePointLeft(2);
-        amount = billAmount.multiply(propertiesField);
+    public BigDecimal calcFee(BigDecimal propertiesField){
+        BigDecimal percentage = propertiesField.movePointLeft(2);
+        amount = billAmount.multiply(percentage);
+        if(0>amount.compareTo(new BigDecimal("1"))){
+            amount = new BigDecimal("1");
+        }
+        return amount;
     }
 }

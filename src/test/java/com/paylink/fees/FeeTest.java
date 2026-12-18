@@ -23,7 +23,7 @@ public class FeeTest {
         BigDecimal billAmount = new BigDecimal("300");
         Fee percentageFee = new PercentageFee(billAmount);
         percentageFee.calcFee(properties.mobilePercentage());
-        assertEquals(new BigDecimal("4.5"), percentageFee.getAmount());
+        assertEquals(0, new BigDecimal("4.5").compareTo(percentageFee.getAmount()));
 
     }
 
