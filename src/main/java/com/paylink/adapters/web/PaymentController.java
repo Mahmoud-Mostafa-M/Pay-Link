@@ -5,6 +5,7 @@ import com.paylink.adapters.web.dto.PaymentHistoryEntryDto;
 import com.paylink.adapters.web.dto.PaymentInquiryRequest;
 import com.paylink.adapters.web.dto.PaymentInquiryResponse;
 import com.paylink.adapters.web.dto.PaymentResponse;
+import com.paylink.adapters.persistence.PaymentPersistenceAdapter;
 import com.paylink.application.PaymentService;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -32,9 +33,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class PaymentController {
 
     private final PaymentService paymentService;
+    private final PaymentPersistenceAdapter paymentAdapter;
 
-    public PaymentController(PaymentService paymentService) {
+    public PaymentController(PaymentService paymentService, PaymentPersistenceAdapter paymentAdapter) {
         this.paymentService = paymentService;
+        this.paymentAdapter = paymentAdapter;
     }
 
     @PostMapping("/inquire")
@@ -46,8 +49,15 @@ public class PaymentController {
     public ResponseEntity<PaymentResponse> createPayment(
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody CreatePaymentRequest request) {
+            boolean duplicate = idempotencyKey != null && request != null && request.userId() != null
+                && paymentAdapter.findByIdempotencyKey(request.userId(), idempotencyKey.trim()).isPresent();
         PaymentResponse response = paymentService.createPayment(idempotencyKey, request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+            return ResponseEntity.status(duplicate ? HttpStatus.OK : HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping("/{reference}/confirm")
+    public ResponseEntity<PaymentResponse> confirmPayment(@PathVariable String reference) {
+        return ResponseEntity.ok(paymentService.confirmPayment(reference));
     }
 
     @GetMapping
@@ -67,7 +77,7 @@ public class PaymentController {
         return ResponseEntity.ok(paymentService.getPaymentHistory(reference));
     }
 
-    @PostMapping("/{reference}/retry-query")
+    @PostMapping({"/{reference}/retry", "/{reference}/retry-query"})
     public ResponseEntity<PaymentResponse> retryQuery(@PathVariable String reference) {
         return ResponseEntity.ok(paymentService.retryQuery(reference));
     }

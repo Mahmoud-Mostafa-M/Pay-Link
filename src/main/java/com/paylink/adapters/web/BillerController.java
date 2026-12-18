@@ -34,7 +34,7 @@ public class BillerController {
     @GetMapping
     public ResponseEntity<List<BillerDto>> listBillers(
             @RequestParam(defaultValue = "false") boolean includeInactive) {
-        List<BillerRecord> billers = catalogAdapter.listActiveBillers();
+        List<BillerRecord> billers = catalogAdapter.listBillers(includeInactive);
         List<BillerDto> response = billers.stream()
                 .map(b -> toBillerDto(b, catalogAdapter.getBillerInputFields(b.id())))
                 .toList();

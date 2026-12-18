@@ -12,7 +12,7 @@ users: Everyone who can log in: customers, agents, admins, support staff, and on
 
 ### Biller Catalog
 
-**billers**: The companies you pay (ElectroCo, AquaCo, TopUpNet, NetCo). It stores the biller's code, service type, protocol, min and max amounts, and an active flag so an admin can disable one without code changes.
+**billers**: The companies you pay (ElectroCo, AquaCo, TopUpNet). It stores the biller's code, service type, protocol, min and max amounts, and an active flag so an admin can disable one without code changes.
 
 **biller_input_fields**: What the customer must enter for each biller. ElectroCo needs a meter number, TopUpNet a phone number. The app reads this table to build the form (FR-7), and a regex validates the input.
 
@@ -32,9 +32,9 @@ users: Everyone who can log in: customers, agents, admins, support staff, and on
 
 ### Fees and Commissions
 
-**fee_rules**: How a biller's fee is calculated: FIXED (2.50 EGP), PERCENT (1.5%, minimum 1 EGP) or TIERED (internet).
+**fee_rules**: How a biller's fee is calculated: FIXED (2.50 EGP) or PERCENT (1.5%, minimum 1 EGP).
 
-**fee_tiers**: The steps for tiered fees. For internet, one row says 2 EGP up to 200 and another says 4 EGP above that. Only TIERED rules use it.
+**fee_tiers**: Optional fee tiers for a future biller fee model.
 
 **promotions**: A period (start and end date) in which a chosen biller's fee is 0. The fee calculator checks this table first.
 

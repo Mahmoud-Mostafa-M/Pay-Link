@@ -2,112 +2,65 @@ sequenceDiagram
     autonumber
     actor C as Customer
     participant API as PayLink API
-    participant ACC as Accounts and Wallet
     participant CAT as Biller Catalog
     participant PAY as Payment Processing
-    participant FEE as Fees and Commissions
-    participant FRD as Fraud Checks
+    participant ACC as Accounts and Wallet
     participant INT as Biller Integration
-    participant B as ElectroCo (Biller)
-    participant NOT as Notifications
+    participant B as Selected Biller
 
-    Note over C,API: Customer is already registered and logged in
-    %% 2. Choose biller and enter meter number
-    rect rgb(240, 255, 240)
-    Note over C,B: Biller selection and bill inquiry
-    C->>API: Get billers
-    API->>CAT: listActiveBillers()
-    CAT-->>API: Billers + required input fields
-    API-->>C: Show billers (e.g. ElectroCo - meter number)
-    C->>API: Select ElectroCo, enter meter number
-    API->>PAY: startPayment(customer, biller, meterNumber)
-    PAY->>PAY: Create payment (state = Initiated)
-    PAY->>INT: inquireBill(meterNumber)
-    INT->>B: GET bill by meter number
-    B-->>INT: Bill number + amount 350.00 EGP
-    INT-->>PAY: Bill (billNumber, amount)
-    end
+    Note over C,API: Customer is already registered and authenticated
+    C->>API: POST /payments/inquiry (biller, service, account reference)
+    API->>PAY: inquire(request)
+    PAY->>CAT: Find active biller and fee configuration
+    CAT-->>PAY: Biller and service configuration
+    PAY->>INT: inquire(account reference)
+    INT->>B: Biller-specific inquiry
+    B-->>INT: Bill number and amount
+    INT-->>PAY: Normalized bill details
+    PAY-->>API: Bill amount, fee, total
+    API-->>C: Quote (no funds moved)
 
-    %% 3. Fee and total
-    PAY->>FEE: calculateFee(biller, amount)
-    FEE-->>PAY: Fee 2.50 EGP
-    PAY-->>API: Bill 350.00 + fee 2.50 = total 352.50 EGP
-    API-->>C: Show amount, fee and total
-
-    %% 4. Fraud checks
-    rect rgb(255, 248, 230)
-    Note over PAY,FRD: Fraud checks (chain of rules)
-    PAY->>FRD: check(customer, total)
-    FRD->>ACC: getAccountStatus() and paymentsToday()
-    ACC-->>FRD: blocked? level, daily total
-    FRD->>FRD: Rule 1 - Account blocked?
-    FRD->>FRD: Rule 2 - Daily limit exceeded?
-    FRD->>FRD: Rule 3 - Velocity (max 5 in 60 sec)?
-    alt A rule fails
-        FRD-->>PAY: Rejected (reason)
-        PAY->>PAY: State = Rejected (final)
-        PAY-->>API: Rejection reason
-        API-->>C: Payment rejected + clear reason
-    else All rules pass
-        FRD-->>PAY: Approved
-    end
-    end
-
-    %% 5. Hold funds
-    rect rgb(255, 240, 245)
-    Note over PAY,ACC: Hold the money
-    PAY->>ACC: holdFunds(wallet, 352.50)
+    C->>API: POST /payments (quote details, Idempotency-Key)
+    API->>PAY: createPayment(request)
+    PAY->>PAY: Validate request and idempotency key
+    PAY->>ACC: Reserve total amount
     alt Insufficient available balance
         ACC-->>PAY: Insufficient funds
-        PAY->>PAY: State = Rejected (final)
-        PAY-->>API: Rejected - insufficient funds
+        PAY->>PAY: Transition INITIATED to REJECTED
+        PAY-->>API: Rejected; no hold created
         API-->>C: Payment rejected
     else Funds available
-        ACC->>ACC: Ledger entry - available to held
-        ACC-->>PAY: Hold OK (money reserved, not spent)
-        PAY->>PAY: State = FundsHeld
-        PAY-->>API: Ready for confirmation
-        API-->>C: Confirm payment of 352.50 EGP?
-    end
-    end
+        ACC->>ACC: Append AVAILABLE debit and HELD credit ledger entries
+        ACC-->>PAY: Hold recorded
+        PAY->>PAY: Transition INITIATED to FUNDS_HELD
+        PAY-->>API: Payment reference and FUNDS_HELD
+        API-->>C: Payment awaits explicit confirmation
 
-    %% 6. User confirms and payment sent to biller
-    C->>API: Confirm (idempotency key)
-    API->>PAY: confirmPayment(paymentId, idempotencyKey)
-    PAY->>PAY: Generate unique reference
-    PAY->>INT: pay(reference, billNumber, 350.00)
-    PAY->>PAY: State = SentToBiller
-    INT->>B: POST payment (unique reference)
-
-    %% 7. Outcomes
-    alt Biller confirms - paid
-        B-->>INT: Paid
-        INT-->>PAY: Success
-        PAY->>PAY: State = Completed (final)
-        rect rgb(240, 255, 240)
-        Note over PAY,ACC: Settle the money
-        PAY->>ACC: convertHoldToCharge(352.50)
-        ACC->>ACC: Ledger - held to final charge
-        PAY->>ACC: creditFeeIncome(2.50)
-        opt Payment made by an agent
-            PAY->>FEE: calculateCommission(fee) = 40 percent
-            FEE-->>PAY: Commission 1.00 EGP
-            PAY->>ACC: creditAgentWallet(1.00)
+        C->>API: POST /payments/{reference}/confirm
+        API->>PAY: confirmPayment(reference)
+        PAY->>PAY: Transition FUNDS_HELD to SENT_TO_BILLER
+        PAY->>INT: pay(reference, account reference, amount)
+        INT->>B: Biller-specific payment request
+        alt Biller confirms
+            B-->>INT: Success
+            INT-->>PAY: COMPLETED
+            PAY->>ACC: Capture hold and credit service-fee income
+            ACC->>ACC: Append settlement ledger entries
+            PAY->>PAY: Transition SENT_TO_BILLER to COMPLETED
+            PAY-->>API: Completed payment
+            API-->>C: Receipt
+        else Biller refuses
+            B-->>INT: Refusal and reason
+            INT-->>PAY: FAILED
+            PAY->>ACC: Release hold to available balance
+            ACC->>ACC: Append hold-release ledger entries
+            PAY->>PAY: Transition FAILED then REFUNDED
+            PAY-->>API: Refunded payment and failure reason
+            API-->>C: Failure result; funds released
+        else Biller result is unknown
+            INT-->>PAY: UNKNOWN or asynchronous pending
+            PAY->>PAY: Preserve hold; record pending state
+            PAY-->>API: Payment still processing
+            API-->>C: Pending result
         end
-        end
-        PAY->>NOT: paymentCompleted(customer, reference)
-        NOT->>C: SMS - payment successful
-        NOT->>C: Push notification - payment successful
-        PAY-->>API: Completed
-        API-->>C: Receipt
-    else Biller refuses
-        B-->>INT: Refused (error code)
-        INT-->>PAY: Failure
-        PAY->>PAY: State = Failed (see refund diagram)
-    else No answer within 10 seconds
-        PAY->>PAY: State = Unknown (money stays held)
-        PAY-->>API: Being processed
-        API-->>C: Payment is being processed
     end
-
-    Note over PAY,ACC: Every money movement and state change is written to the audit log

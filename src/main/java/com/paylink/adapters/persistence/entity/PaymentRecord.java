@@ -13,6 +13,8 @@ public record PaymentRecord(
         Long userId,
         Long agentId,
         Long billerId,
+        String serviceCode,
+        String accountRef,
         String billNumber,
         BigDecimal billAmount,
         BigDecimal feeAmount,

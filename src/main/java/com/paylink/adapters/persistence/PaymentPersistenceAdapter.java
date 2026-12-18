@@ -135,6 +135,18 @@ public class PaymentPersistenceAdapter {
         return billerRequestRepo.findByPaymentIdOrderByIdAsc(paymentId);
     }
 
+    public List<String> findDuePaymentReferences(Instant dueAt, int limit) {
+        return jdbcTemplate.queryForList(
+                "SELECT p.reference FROM payments.payments p "
+                        + "JOIN LATERAL (SELECT status, next_retry_at FROM integrations.biller_requests "
+                        + "WHERE payment_id=p.id AND next_retry_at IS NOT NULL ORDER BY id DESC LIMIT 1) r ON TRUE "
+                        + "WHERE p.state IN ('SENT_TO_BILLER','UNKNOWN') AND r.next_retry_at <= ? "
+                        + "AND r.status IN ('UNKNOWN','PENDING_ASYNC') ORDER BY r.next_retry_at LIMIT ?",
+                String.class,
+                java.sql.Timestamp.from(dueAt),
+                limit);
+    }
+
     private IdempotencyKeyRecord mapIdempotencyRow(ResultSet rs, int rowNum) throws SQLException {
         return new IdempotencyKeyRecord(
                 rs.getLong("user_id"),

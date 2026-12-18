@@ -50,6 +50,6 @@ Payment(BigDecimal billAmount, Fee fee, BigDecimal propertiesField, BigDecimal m
     public Fee getFee(){ return fee;}
 
     public void changeState(PaymentState state){
-    this.state=state;
+        this.state = this.state.transitionTo(state);
 }
 }

@@ -6,6 +6,7 @@ import com.paylink.adapters.persistence.PaymentPersistenceAdapter;
 import com.paylink.adapters.persistence.WalletPersistenceAdapter;
 import com.paylink.adapters.persistence.entity.BillerRecord;
 import com.paylink.adapters.persistence.entity.BillerRequestRecord;
+import com.paylink.adapters.persistence.entity.FraudEventRecord;
 import com.paylink.adapters.persistence.entity.PaymentRecord;
 import com.paylink.adapters.persistence.entity.PaymentStateHistoryRecord;
 import com.paylink.adapters.persistence.entity.UserRecord;
@@ -18,21 +19,27 @@ import com.paylink.adapters.web.dto.PaymentInquiryResponse;
 import com.paylink.adapters.web.dto.PaymentResponse;
 import com.paylink.adapters.web.exception.ConflictException;
 import com.paylink.adapters.web.exception.ResourceNotFoundException;
+import com.paylink.application.fraud.FraudCheckChain;
+import com.paylink.application.fraud.FraudContext;
+import com.paylink.application.notification.PaymentOutcomeEvent;
+import com.paylink.application.port.out.BillerGatewayFactory;
 import com.paylink.application.port.out.BillerGatewayPort;
 import com.paylink.application.port.out.BillerGatewayPort.BillerInquiryCommand;
 import com.paylink.application.port.out.BillerGatewayPort.BillerInquiryResult;
 import com.paylink.application.port.out.BillerGatewayPort.BillerPaymentCommand;
 import com.paylink.application.port.out.BillerGatewayPort.BillerPaymentResult;
+import com.paylink.fees.FeeStrategyFactory;
+import com.paylink.payments.PaymentState;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,27 +55,34 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PaymentService {
 
-    private static final BigDecimal MIN_PAYMENT = new BigDecimal("5.00");
-    private static final BigDecimal MAX_PAYMENT = new BigDecimal("10000.00");
     private static final BigDecimal FIXED_FEE_DEFAULT = new BigDecimal("2.50");
     private static final BigDecimal TOPUPNET_RATE = new BigDecimal("0.015");
     private static final BigDecimal TOPUPNET_MIN_FEE = new BigDecimal("1.00");
     private static final Set<String> TERMINAL_STATES = Set.of("COMPLETED", "REJECTED", "REFUNDED");
+    private static final ZoneId CAIRO = ZoneId.of("Africa/Cairo");
 
-    private final Map<String, BillerGatewayPort> billerGateways;
+    private final BillerGatewayFactory billerGatewayFactory;
+    private final FeeStrategyFactory feeStrategyFactory;
+    private final FraudCheckChain fraudChecks;
+    private final ApplicationEventPublisher events;
     private final CatalogAndFeesPersistenceAdapter catalogAdapter;
     private final WalletPersistenceAdapter walletAdapter;
     private final PaymentPersistenceAdapter paymentAdapter;
     private final NotificationAndReconciliationPersistenceAdapter auditAdapter;
 
     public PaymentService(
-            List<BillerGatewayPort> gateways,
+            BillerGatewayFactory billerGatewayFactory,
+            FeeStrategyFactory feeStrategyFactory,
+            FraudCheckChain fraudChecks,
+            ApplicationEventPublisher events,
             CatalogAndFeesPersistenceAdapter catalogAdapter,
             WalletPersistenceAdapter walletAdapter,
             PaymentPersistenceAdapter paymentAdapter,
             NotificationAndReconciliationPersistenceAdapter auditAdapter) {
-        this.billerGateways = gateways.stream()
-                .collect(Collectors.toMap(g -> g.billerCode().toUpperCase(), Function.identity()));
+        this.billerGatewayFactory = billerGatewayFactory;
+        this.feeStrategyFactory = feeStrategyFactory;
+        this.fraudChecks = fraudChecks;
+        this.events = events;
         this.catalogAdapter = catalogAdapter;
         this.walletAdapter = walletAdapter;
         this.paymentAdapter = paymentAdapter;
@@ -82,7 +96,7 @@ public class PaymentService {
         String code = request.billerCode().trim().toUpperCase();
         BillerRecord biller = catalogAdapter.findBillerByCode(code)
                 .orElseThrow(() -> new ResourceNotFoundException("Biller not found: " + code));
-        BillerGatewayPort gateway = resolveGateway(code);
+        BillerGatewayPort gateway = billerGatewayFactory.forBiller(code);
 
         BigDecimal requestedAmount = isBlank(request.amount()) ? null : parseMoney(request.amount());
         String serviceCode = isBlank(request.serviceCode()) ? biller.serviceType() : request.serviceCode().trim();
@@ -118,8 +132,8 @@ public class PaymentService {
             throw new IllegalArgumentException("Idempotency-Key header is required");
         }
         if (request == null || request.userId() == null
-                || isBlank(request.billerCode()) || isBlank(request.accountRef()) || isBlank(request.amount())) {
-            throw new IllegalArgumentException("userId, billerCode, accountRef, and amount are required");
+                || isBlank(request.billerCode()) || isBlank(request.accountRef())) {
+            throw new IllegalArgumentException("userId, billerCode, and accountRef are required");
         }
 
         // FR-10: Check idempotency key first
@@ -130,11 +144,6 @@ public class PaymentService {
 
         UserRecord user = walletAdapter.findUserById(request.userId())
                 .orElseThrow(() -> new ResourceNotFoundException("Account not found: " + request.userId()));
-        if ("BLOCKED".equalsIgnoreCase(user.status())
-                || (user.blockedUntil() != null && user.blockedUntil().isAfter(Instant.now()))) {
-            throw new ConflictException("Account is blocked and cannot initiate payments");
-        }
-
         String billerCode = request.billerCode().trim().toUpperCase();
         BillerRecord biller = catalogAdapter.findBillerByCode(billerCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Biller not found: " + billerCode));
@@ -142,12 +151,23 @@ public class PaymentService {
             throw new IllegalStateException("Biller is currently inactive: " + billerCode);
         }
 
-        BigDecimal billAmount = parseMoney(request.amount());
-        if (billAmount.compareTo(MIN_PAYMENT) < 0 || billAmount.compareTo(MAX_PAYMENT) > 0) {
-            throw new IllegalArgumentException(
-                    "Payment amount must be between " + MIN_PAYMENT + " and " + MAX_PAYMENT);
+        String serviceCode = isBlank(request.serviceCode()) ? biller.serviceType() : request.serviceCode().trim();
+        BigDecimal billAmount;
+        String billNumber = request.billNumber();
+        if (isBlank(request.amount())) {
+            BillerInquiryResult inquiry = billerGatewayFactory.forBiller(billerCode).inquire(new BillerInquiryCommand(
+                    billerCode, serviceCode, request.accountRef().trim(), null));
+            if (!inquiry.success() || inquiry.billAmount() == null) {
+                throw new IllegalArgumentException(inquiry.errorMessage() == null
+                        ? "Could not retrieve bill amount" : inquiry.errorMessage());
+            }
+            billAmount = inquiry.billAmount().setScale(2, RoundingMode.HALF_UP);
+            if (isBlank(billNumber)) {
+                billNumber = inquiry.billNumber();
+            }
+        } else {
+            billAmount = parseMoney(request.amount());
         }
-
         BigDecimal feeAmount = calculateFee(billerCode, billAmount);
         BigDecimal totalAmount = billAmount.add(feeAmount);
 
@@ -160,7 +180,9 @@ public class PaymentService {
                 request.userId(),
                 request.agentId(),
                 biller.id(),
-                request.billNumber(),
+                serviceCode,
+                request.accountRef().trim(),
+                billNumber,
                 billAmount,
                 feeAmount,
                 totalAmount,
@@ -180,6 +202,33 @@ public class PaymentService {
 					saved.id(),
 					null, null));
 
+    long velocityWindow = settingLong("fraud.velocity.window_seconds", 60L);
+    int maxPayments = Math.toIntExact(settingLong("fraud.velocity.max_payments", 5L));
+    long blockSeconds = settingLong("fraud.velocity.block_seconds", 600L);
+    Instant dayStart = LocalDate.now(CAIRO).atStartOfDay(CAIRO).toInstant();
+    boolean verified = "VERIFIED".equalsIgnoreCase(user.verificationLevel());
+    BigDecimal dailyLimit = settingDecimal("daily_limit." + (verified ? "verified" : "basic"),
+        verified ? "30000.00" : "5000.00");
+    BigDecimal dailyTotal = paymentAdapter.sumDailyUserPayments(request.userId(), dayStart)
+        .subtract(totalAmount).max(BigDecimal.ZERO);
+    BigDecimal available = walletAdapter.findWalletByUserId(request.userId())
+        .map(wallet -> walletAdapter.getAvailableBalance(wallet.id()))
+        .orElse(BigDecimal.ZERO);
+    FraudContext fraudContext = new FraudContext(user, billAmount, totalAmount, dailyTotal,
+        paymentAdapter.countRecentPayments(request.userId(), now.minusSeconds(velocityWindow)),
+        available, now, dailyLimit, maxPayments, velocityWindow, blockSeconds);
+    var rejection = fraudChecks.evaluate(fraudContext);
+    if (rejection.isPresent()) {
+        var rule = rejection.get();
+        auditAdapter.recordFraudEvent(new FraudEventRecord(
+            null, request.userId(), saved.id(), rule.ruleName(), "REJECTED", now));
+        PaymentRecord rejected = paymentAdapter.savePaymentTransitionAndOutbox(
+            withState(saved, "REJECTED", rule.reason()), "INITIATED", rule.reason(),
+            "PaymentRejected", "{\"paymentId\":" + saved.id() + ",\"reason\":\""
+                + rule.reason() + "\"}");
+        return toResponse(rejected);
+    }
+
         // Reserve funds (FR-5: atomic row-level lock)
         try {
             walletAdapter.holdFunds(request.userId(), saved.id(), totalAmount);
@@ -194,20 +243,50 @@ public class PaymentService {
         PaymentRecord held = paymentAdapter.savePaymentTransitionAndOutbox(
                 withState(saved, "FUNDS_HELD", null), "INITIATED", "Funds reserved in HELD bucket",
                 "PaymentFundsHeld", "{\"paymentId\":" + saved.id() + "}");
+        auditAdapter.writeAuditLog(
+            request.userId(), "PAYMENT_HOLD", "PAYMENT", saved.id(), "AVAILABLE", "HELD",
+            "Reserved " + totalAmount.toPlainString() + " for payment");
+
+        return toResponse(held);
+        }
+
+        @Transactional
+        public PaymentResponse confirmPayment(String reference) {
+        PaymentRecord payment = paymentAdapter.findByReference(reference)
+            .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + reference));
+        if (!"FUNDS_HELD".equals(payment.state())) {
+            if (Set.of("SENT_TO_BILLER", "UNKNOWN", "COMPLETED", "FAILED", "REJECTED", "REFUNDED")
+                .contains(payment.state())) {
+            return toResponse(payment);
+            }
+            throw new IllegalStateException("Cannot confirm payment in state: " + payment.state());
+        }
+
+        BillerRecord biller = catalogAdapter.findBillerById(payment.billerId())
+            .orElseThrow(() -> new ResourceNotFoundException("Biller not found for id: " + payment.billerId()));
+        String serviceCode = payment.serviceCode();
+        String accountRef = payment.accountRef();
 
         PaymentRecord sent = paymentAdapter.savePaymentTransitionAndOutbox(
-                withState(held, "SENT_TO_BILLER", null), "FUNDS_HELD", "Dispatched to biller " + billerCode,
-                "PaymentSentToBiller", "{\"paymentId\":" + saved.id() + ",\"biller\":\"" + billerCode + "\"}");
+            withState(payment, "SENT_TO_BILLER", null), "FUNDS_HELD", "Dispatched to biller " + biller.code(),
+            "PaymentSentToBiller", "{\"paymentId\":" + payment.id() + ",\"biller\":\""
+                + biller.code() + "\"}");
 
-        BillerGatewayPort gateway = resolveGateway(billerCode);
-        String serviceCode = isBlank(request.serviceCode()) ? biller.serviceType() : request.serviceCode().trim();
-        BillerPaymentResult result = gateway.pay(new BillerPaymentCommand(
-                reference, billerCode, serviceCode, request.accountRef().trim(), request.billNumber(), billAmount));
+        BillerGatewayPort gateway = billerGatewayFactory.forBiller(biller.code());
+        BillerPaymentResult result;
+        try {
+            result = gateway.pay(new BillerPaymentCommand(
+                    payment.reference(), biller.code(), serviceCode, accountRef,
+                    payment.billNumber(), payment.billAmount()));
+        } catch (RuntimeException ex) {
+            result = new BillerPaymentResult(BillerPaymentResult.Status.UNKNOWN,
+                    null, null, "Biller unavailable: " + ex.getMessage());
+        }
 
         paymentAdapter.logBillerRequest(new BillerRequestRecord(
-                null, saved.id(), "OUTBOUND_PAY",
-                "{\"biller\":\"" + billerCode + "\",\"reference\":\"" + reference + "\"}",
-                result.status().name(), 1, now));
+            null, payment.id(), "OUTBOUND_PAY",
+            "{\"biller\":\"" + biller.code() + "\",\"reference\":\"" + reference + "\"}",
+                result.status().name(), 0, firstRetryAt(result.status())));
 
         return toResponse(applyBillerResult(sent, result));
     }
@@ -247,15 +326,59 @@ public class PaymentService {
 
         BillerRecord biller = catalogAdapter.findBillerById(payment.billerId())
                 .orElseThrow(() -> new ResourceNotFoundException("Biller not found for id: " + payment.billerId()));
-        BillerGatewayPort gateway = resolveGateway(biller.code());
-        BillerPaymentResult result = gateway.queryStatus(reference);
+        BillerGatewayPort gateway = billerGatewayFactory.forBiller(biller.code());
+        BillerPaymentResult result;
+        try {
+            result = gateway.queryStatus(reference);
+        } catch (RuntimeException ex) {
+            result = new BillerPaymentResult(BillerPaymentResult.Status.UNKNOWN,
+                    null, null, "Biller status unavailable: " + ex.getMessage());
+        }
+
+        int retryNumber = (int) paymentAdapter.getBillerRequests(payment.id()).stream()
+            .filter(request -> "RETRY_QUERY".equals(request.direction())).count() + 1;
 
         paymentAdapter.logBillerRequest(new BillerRequestRecord(
                 null, payment.id(), "RETRY_QUERY",
                 "{\"reference\":\"" + reference + "\"}",
-                result.status().name(), 1, Instant.now()));
+            result.status().name(), retryNumber, followingRetryAt(result.status(), retryNumber)));
 
         return toResponse(applyBillerResult(payment, result));
+    }
+
+    @Transactional
+    public PaymentResponse resolveFromReconciliation(String reference, String targetState) {
+        PaymentRecord payment = paymentAdapter.findByReference(reference)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + reference));
+        if (!"UNKNOWN".equals(payment.state())) {
+            throw new ConflictException("Only UNKNOWN payments can be resolved by reconciliation");
+        }
+        BillerPaymentResult.Status status = switch (targetState.toUpperCase()) {
+            case "COMPLETED" -> BillerPaymentResult.Status.COMPLETED;
+            case "FAILED" -> BillerPaymentResult.Status.FAILED;
+            default -> throw new IllegalArgumentException("resolvePaymentState must be COMPLETED or FAILED");
+        };
+        return toResponse(applyBillerResult(payment, new BillerPaymentResult(
+                status, payment.reference(), "SETTLEMENT", "Resolved by settlement review")));
+    }
+
+    @Transactional
+    public PaymentResponse processTopUpNetCallback(String reference, String status) {
+        PaymentRecord payment = paymentAdapter.findByReference(reference)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found: " + reference));
+        if (TERMINAL_STATES.contains(payment.state())) {
+            return toResponse(payment);
+        }
+        if (!Set.of("SENT_TO_BILLER", "UNKNOWN").contains(payment.state())) {
+            throw new ConflictException("Callback is invalid for payment state: " + payment.state());
+        }
+        BillerPaymentResult.Status resultStatus = switch (status.toLowerCase()) {
+            case "success" -> BillerPaymentResult.Status.COMPLETED;
+            case "failed" -> BillerPaymentResult.Status.FAILED;
+            default -> throw new IllegalArgumentException("Callback status must be success or failed");
+        };
+        return toResponse(applyBillerResult(payment, new BillerPaymentResult(
+                resultStatus, reference, "CALLBACK", "TopUpNet callback")));
     }
 
     private PaymentRecord applyBillerResult(PaymentRecord current, BillerPaymentResult result) {
@@ -266,20 +389,30 @@ public class PaymentService {
                 auditAdapter.writeAuditLog(
                         current.userId(), "PAYMENT_COMPLETED", "PAYMENT", current.id(),
                         current.state(), "COMPLETED", "Confirmed by biller");
-                yield paymentAdapter.savePaymentTransitionAndOutbox(
+                PaymentRecord completed = paymentAdapter.savePaymentTransitionAndOutbox(
                         withState(current, "COMPLETED", null), current.state(),
                         "Confirmed by biller", "PaymentCompleted",
                         "{\"paymentId\":" + current.id() + ",\"reference\":\"" + current.reference() + "\"}");
+                publishOutcome(completed, "COMPLETED", null);
+                yield completed;
             }
             case FAILED -> {
                 walletAdapter.releaseHold(current.id());
                 auditAdapter.writeAuditLog(
                         current.userId(), "PAYMENT_FAILED", "PAYMENT", current.id(),
                         current.state(), "FAILED", result.errorMessage());
-                yield paymentAdapter.savePaymentTransitionAndOutbox(
+                PaymentRecord failed = paymentAdapter.savePaymentTransitionAndOutbox(
                         withState(current, "FAILED", result.errorMessage()), current.state(),
                         "Failed at biller: " + result.errorMessage(), "PaymentFailed",
                         "{\"paymentId\":" + current.id() + ",\"reference\":\"" + current.reference() + "\"}");
+                publishOutcome(failed, "FAILED", result.errorMessage());
+                auditAdapter.writeAuditLog(
+                    current.userId(), "PAYMENT_REFUNDED", "PAYMENT", current.id(),
+                    "FAILED", "REFUNDED", "Held funds released after biller refusal");
+                yield paymentAdapter.savePaymentTransitionAndOutbox(
+                    withState(failed, "REFUNDED", result.errorMessage()), "FAILED",
+                    "Released held funds", "PaymentRefunded",
+                    "{\"paymentId\":" + current.id() + ",\"reference\":\"" + current.reference() + "\"}");
             }
             case UNKNOWN -> paymentAdapter.savePaymentTransitionAndOutbox(
                     withState(current, "UNKNOWN", result.errorMessage()), current.state(),
@@ -290,31 +423,80 @@ public class PaymentService {
     }
 
     private BigDecimal calculateFee(String billerCode, BigDecimal billAmount) {
-        if ("TOPUPNET".equalsIgnoreCase(billerCode)) {
-            BigDecimal percent = billAmount.multiply(TOPUPNET_RATE).setScale(2, RoundingMode.HALF_UP);
-            return percent.compareTo(TOPUPNET_MIN_FEE) < 0 ? TOPUPNET_MIN_FEE : percent;
+        Optional<BillerRecord> biller = catalogAdapter.findBillerByCode(billerCode);
+        if (biller.isPresent() && catalogAdapter.findActivePromotion(biller.get().id(), LocalDate.now()).isPresent()) {
+            return BigDecimal.ZERO.setScale(2);
         }
-        return FIXED_FEE_DEFAULT;
+        if (biller.isPresent()) {
+            Optional<com.paylink.adapters.persistence.entity.FeeRuleRecord> configured =
+                    catalogAdapter.findFeeRuleByBillerId(biller.get().id());
+            if (configured.isPresent()) {
+                var rule = configured.get();
+                BigDecimal fee = feeStrategyFactory.calculate(
+                    rule.type(), billAmount, rule.value(), rule.minFee(), catalogAdapter.getFeeTiers(rule.id()));
+                return fee.setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+        if ("TOPUPNET".equalsIgnoreCase(billerCode)) {
+            return feeStrategyFactory.calculate("PERCENT", billAmount, TOPUPNET_RATE,
+                    TOPUPNET_MIN_FEE, List.of());
+        }
+        return feeStrategyFactory.calculate(
+            "FIXED", billAmount, FIXED_FEE_DEFAULT, BigDecimal.ZERO, List.of());
     }
 
-    private BillerGatewayPort resolveGateway(String billerCode) {
-        BillerGatewayPort gateway = billerGateways.get(billerCode.toUpperCase());
-        if (gateway == null) {
-            throw new ResourceNotFoundException("No biller adapter registered for: " + billerCode);
+    private void publishOutcome(PaymentRecord payment, String state, String reason) {
+        events.publishEvent(new PaymentOutcomeEvent(
+            payment.id(), payment.userId(), payment.reference(), formatMoney(payment.totalAmount()),
+            state, reason));
+    }
+
+    private long settingLong(String key, long fallback) {
+        try {
+            return catalogAdapter.getSetting(key).map(Long::parseLong).orElse(fallback);
+        } catch (NumberFormatException ex) {
+            return fallback;
         }
-        return gateway;
+    }
+
+    private BigDecimal settingDecimal(String key, String fallback) {
+        try {
+            return catalogAdapter.getSetting(key).map(BigDecimal::new).orElse(new BigDecimal(fallback));
+        } catch (NumberFormatException ex) {
+            return new BigDecimal(fallback);
+        }
+    }
+
+    private Instant firstRetryAt(BillerPaymentResult.Status status) {
+        return isPendingStatus(status) ? Instant.now().plusSeconds(60) : null;
+    }
+
+    private Instant followingRetryAt(BillerPaymentResult.Status status, int retryNumber) {
+        if (!isPendingStatus(status) || retryNumber >= 3) {
+            return null;
+        }
+        return Instant.now().plusSeconds(retryNumber == 1 ? 300 : 900);
+    }
+
+    private boolean isPendingStatus(BillerPaymentResult.Status status) {
+        return status == BillerPaymentResult.Status.UNKNOWN || status == BillerPaymentResult.Status.PENDING_ASYNC;
     }
 
     private PaymentRecord withState(PaymentRecord p, String newState, String failureReason) {
+        PaymentState.parse(p.state()).transitionTo(PaymentState.parse(newState));
         return new PaymentRecord(
                 p.id(), p.reference(), p.userId(), p.agentId(), p.billerId(),
-                p.billNumber(), p.billAmount(), p.feeAmount(), p.totalAmount(),
+            p.serviceCode(), p.accountRef(), p.billNumber(), p.billAmount(), p.feeAmount(), p.totalAmount(),
                 newState, failureReason, p.version(), p.createdAt(), Instant.now());
     }
 
     private PaymentResponse toResponse(PaymentRecord p) {
+        String billerCode = catalogAdapter.findBillerById(p.billerId())
+            .map(BillerRecord::code)
+            .orElse(null);
         return new PaymentResponse(
-                p.id(), p.reference(), p.userId(), p.agentId(), p.billerId(),
+            p.id(), p.reference(), p.userId(), p.agentId(), billerCode,
+            p.serviceCode(), p.accountRef(),
                 p.billNumber(), formatMoney(p.billAmount()), formatMoney(p.feeAmount()),
                 formatMoney(p.totalAmount()), p.state(), p.failureReason(),
                 p.createdAt(), p.updatedAt());

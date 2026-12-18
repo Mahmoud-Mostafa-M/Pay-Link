@@ -19,7 +19,6 @@ class BillerAdaptersUnitTest {
         ElectroCoAdapter electro = new ElectroCoAdapter(RestClient.builder(), "http://localhost:8101");
         AquaCoAdapter aquaco = new AquaCoAdapter(RestClient.builder(), "http://localhost:8102");
         TopUpNetAdapter topupnet = new TopUpNetAdapter(RestClient.builder(), "http://localhost:8103");
-        NetCoAdapter netco = new NetCoAdapter();
 
         assertEquals("ELECTRO", electro.billerCode());
         assertEquals("REST", electro.protocol());
@@ -29,9 +28,6 @@ class BillerAdaptersUnitTest {
 
         assertEquals("TOPUPNET", topupnet.billerCode());
         assertEquals("ASYNC_REST", topupnet.protocol());
-
-        assertEquals("NETCO", netco.billerCode());
-        assertEquals("BATCH_CSV", netco.protocol());
     }
 
     @Test
@@ -48,17 +44,4 @@ class BillerAdaptersUnitTest {
         assertEquals(new BigDecimal("50.00"), valid.billAmount());
     }
 
-    @Test
-    void netCoShouldRejectLiveInquiryAndQueueBatchPayment() {
-        NetCoAdapter netco = new NetCoAdapter();
-
-        BillerInquiryResult inquiry = netco.inquire(
-                new BillerInquiryCommand("NETCO", "INTERNET_BILL", "NET-001", null));
-        assertFalse(inquiry.success());
-
-        BillerPaymentResult payment = netco.pay(
-                new BillerPaymentCommand("PL-NET-01", "NETCO", "INTERNET_BILL",
-                        "NET-001", "B-1", new BigDecimal("200.00")));
-        assertEquals(BillerPaymentResult.Status.PENDING_ASYNC, payment.status());
-    }
 }

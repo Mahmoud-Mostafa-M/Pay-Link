@@ -194,6 +194,8 @@ public class AccountAndWalletService {
         }
 
         walletAdapter.topUp(userId, request.agentId(), method, amount);
+        auditAdapter.writeAuditLog(
+            userId, "WALLET_TOPUP", "WALLET", userId, "", amount.toPlainString(), "Top-up via " + method);
         return getWallet(userId);
     }
 

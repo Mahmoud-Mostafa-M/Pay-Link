@@ -55,6 +55,10 @@ public class CatalogAndFeesPersistenceAdapter {
         return billerRepo.findByActiveTrue();
     }
 
+    public List<BillerRecord> listBillers(boolean includeInactive) {
+        return includeInactive ? billerRepo.findAllByOrderByIdAsc() : billerRepo.findByActiveTrue();
+    }
+
     public Optional<BillerRecord> findBillerByCode(String code) {
         return billerRepo.findByCodeIgnoreCase(code);
     }
