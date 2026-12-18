@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCallback;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -105,6 +106,17 @@ public class PaymentPersistenceAdapter {
         return results.stream().findFirst();
     }
 
+    /** Serializes concurrent claims for the same key until the caller's transaction commits. */
+    public void lockIdempotencyKey(Long userId, String key) {
+        jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))",
+                (PreparedStatementCallback<Void>) statement -> {
+                    statement.setString(1, String.valueOf(userId));
+                    statement.setString(2, key);
+                    statement.execute();
+                    return null;
+                });
+    }
+
     @Transactional
     public void saveIdempotencyKey(IdempotencyKeyRecord record) {
         jdbcTemplate.update(
@@ -133,6 +145,18 @@ public class PaymentPersistenceAdapter {
 
     public List<BillerRequestRecord> getBillerRequests(Long paymentId) {
         return billerRequestRepo.findByPaymentIdOrderByIdAsc(paymentId);
+    }
+
+    public List<String> findDuePaymentReferences(Instant dueAt, int limit) {
+        return jdbcTemplate.queryForList(
+                "SELECT p.reference FROM payments.payments p "
+                        + "JOIN LATERAL (SELECT status, next_retry_at FROM integrations.biller_requests "
+                        + "WHERE payment_id=p.id AND next_retry_at IS NOT NULL ORDER BY id DESC LIMIT 1) r ON TRUE "
+                        + "WHERE p.state IN ('SENT_TO_BILLER','UNKNOWN') AND r.next_retry_at <= ? "
+                        + "AND r.status IN ('UNKNOWN','PENDING_ASYNC') ORDER BY r.next_retry_at LIMIT ?",
+                String.class,
+                java.sql.Timestamp.from(dueAt),
+                limit);
     }
 
     private IdempotencyKeyRecord mapIdempotencyRow(ResultSet rs, int rowNum) throws SQLException {

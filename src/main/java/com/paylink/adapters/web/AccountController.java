@@ -7,7 +7,11 @@ import com.paylink.adapters.web.dto.LedgerEntryResponse;
 import com.paylink.adapters.web.dto.RegisterRequest;
 import com.paylink.adapters.web.dto.TopUpRequest;
 import com.paylink.application.AccountAndWalletService;
+import com.paylink.application.PaymentService;
+import com.paylink.adapters.web.dto.PaymentResponse;
 import java.util.List;
+import java.util.Map;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,9 +28,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class AccountController {
 
     private final AccountAndWalletService accountAndWalletService;
+    private final PaymentService paymentService;
+    private final JdbcTemplate jdbcTemplate;
 
-    public AccountController(AccountAndWalletService accountAndWalletService) {
+    public AccountController(
+            AccountAndWalletService accountAndWalletService,
+            PaymentService paymentService,
+            JdbcTemplate jdbcTemplate) {
         this.accountAndWalletService = accountAndWalletService;
+        this.paymentService = paymentService;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @PostMapping
@@ -85,5 +96,30 @@ public class AccountController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ResponseEntity.ok(accountAndWalletService.listTransactions(userId, page, size));
+    }
+
+    @GetMapping("/{userId}/payments")
+    public ResponseEntity<List<PaymentResponse>> listPayments(
+            @PathVariable Long userId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new IllegalArgumentException("page must be >= 0 and size must be between 1 and 100");
+        }
+        accountAndWalletService.getAccount(userId);
+        List<PaymentResponse> all = paymentService.listPayments(userId, null);
+        int from = Math.min(page * size, all.size());
+        int to = Math.min(from + size, all.size());
+        return ResponseEntity.ok(all.subList(from, to));
+    }
+
+    @GetMapping("/{userId}/notifications")
+    public ResponseEntity<List<Map<String, Object>>> listNotifications(@PathVariable Long userId) {
+        accountAndWalletService.getAccount(userId);
+        List<Map<String, Object>> notifications = jdbcTemplate.queryForList(
+                "SELECT n.id, n.channel, n.status, n.attempts, COALESCE(t.body, '') AS message "
+                        + "FROM notifications.notifications n LEFT JOIN notifications.notification_templates t "
+                        + "ON t.id=n.template_id WHERE n.user_id=? ORDER BY n.id DESC", userId);
+        return ResponseEntity.ok(notifications);
     }
 }

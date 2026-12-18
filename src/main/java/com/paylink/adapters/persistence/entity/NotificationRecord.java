@@ -13,5 +13,6 @@ public record NotificationRecord(
         String channel,
         String status,
         int attempts,
-        String lastError) {
+        String lastError,
+        String payload) {
 }

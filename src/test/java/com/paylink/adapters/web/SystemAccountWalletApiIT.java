@@ -1,12 +1,20 @@
 package com.paylink.adapters.web;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.paylink.adapters.persistence.PaymentPersistenceAdapter;
+import com.paylink.adapters.persistence.entity.PaymentRecord;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.JsonNode;
+import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +44,9 @@ class SystemAccountWalletApiIT {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+        @Autowired
+        private PaymentPersistenceAdapter paymentAdapter;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -147,5 +158,206 @@ class SystemAccountWalletApiIT {
 
         mockMvc.perform(get("/api/accounts/99999/wallet"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void duplicatePaymentRequestReturnsOriginalPaymentAndChargesOnlyOnce() throws Exception {
+        long userId = registerCustomer("Duplicate Payment", "01055550001");
+        topUp(userId, "200.00");
+        long billerId = insertBiller("ELECTRO", "ElectroCo", "ELECTRICITY");
+        String request = paymentPayload(userId, "ELECTRO", "100.00");
+
+        MvcResult first = mockMvc.perform(post("/api/payments")
+                        .header("Idempotency-Key", "same-payment-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.state").value("FUNDS_HELD"))
+                .andReturn();
+        String reference = objectMapper.readTree(first.getResponse().getContentAsString())
+                .get("reference").asText();
+
+        mockMvc.perform(post("/api/payments")
+                        .header("Idempotency-Key", "same-payment-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reference").value(reference))
+                .andExpect(jsonPath("$.state").value("FUNDS_HELD"));
+
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payments.payments WHERE user_id=?", Integer.class, userId));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM accounts.holds h JOIN payments.payments p ON p.id=h.payment_id "
+                        + "WHERE p.user_id=? AND h.status='ACTIVE'", Integer.class, userId));
+        mockMvc.perform(get("/api/accounts/" + userId + "/wallet"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.held").value("102.50"))
+                .andExpect(jsonPath("$.available").value("97.50"));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM catalog.billers WHERE id=?", Integer.class, billerId));
+    }
+
+    @Test
+    void simultaneousPaymentsWithFundsForOneRejectExactlyOneWithoutNegativeBalance() throws Exception {
+        long userId = registerCustomer("Concurrent Payment", "01055550002");
+        topUp(userId, "102.50");
+        insertBiller("ELECTRO", "ElectroCo", "ELECTRICITY");
+        String body = paymentPayload(userId, "ELECTRO", "100.00");
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<MvcResult> first = pool.submit(() -> {
+                start.await();
+                return mockMvc.perform(post("/api/payments")
+                                .header("Idempotency-Key", "concurrent-one")
+                                .contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andReturn();
+            });
+            Future<MvcResult> second = pool.submit(() -> {
+                start.await();
+                return mockMvc.perform(post("/api/payments")
+                                .header("Idempotency-Key", "concurrent-two")
+                                .contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andReturn();
+            });
+            start.countDown();
+            JsonNode resultOne = objectMapper.readTree(first.get().getResponse().getContentAsString());
+            JsonNode resultTwo = objectMapper.readTree(second.get().getResponse().getContentAsString());
+            int held = ("FUNDS_HELD".equals(resultOne.get("state").asText()) ? 1 : 0)
+                    + ("FUNDS_HELD".equals(resultTwo.get("state").asText()) ? 1 : 0);
+            int rejected = ("REJECTED".equals(resultOne.get("state").asText()) ? 1 : 0)
+                    + ("REJECTED".equals(resultTwo.get("state").asText()) ? 1 : 0);
+            assertEquals(1, held);
+            assertEquals(1, rejected);
+        }
+
+        mockMvc.perform(get("/api/accounts/" + userId + "/wallet"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value("0.00"))
+                .andExpect(jsonPath("$.held").value("102.50"));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payments.payments WHERE user_id=? AND state='REJECTED'",
+                Integer.class, userId));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM accounts.ledger_entries e JOIN accounts.wallets w ON w.id=e.wallet_id "
+                        + "WHERE w.user_id=? AND e.bucket='AVAILABLE' AND e.entry_type='HOLD' "
+                        + "AND (SELECT COALESCE(SUM(amount),0) FROM accounts.ledger_entries x "
+                        + "WHERE x.wallet_id=e.wallet_id AND x.bucket='AVAILABLE') < 0",
+                Integer.class, userId));
+    }
+
+    @Test
+    void simultaneousDuplicateRequestsWithSameKeyCreateExactlyOnePayment() throws Exception {
+        long userId = registerCustomer("Duplicate Race", "01055550004");
+        topUp(userId, "200.00");
+        insertBiller("ELECTRO", "ElectroCo", "ELECTRICITY");
+        String body = paymentPayload(userId, "ELECTRO", "100.00");
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<MvcResult> first = pool.submit(() -> {
+                start.await();
+                return mockMvc.perform(post("/api/payments")
+                                .header("Idempotency-Key", "same-concurrent-key")
+                                .contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andReturn();
+            });
+            Future<MvcResult> second = pool.submit(() -> {
+                start.await();
+                return mockMvc.perform(post("/api/payments")
+                                .header("Idempotency-Key", "same-concurrent-key")
+                                .contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andReturn();
+            });
+            start.countDown();
+            JsonNode resultOne = objectMapper.readTree(first.get().getResponse().getContentAsString());
+            JsonNode resultTwo = objectMapper.readTree(second.get().getResponse().getContentAsString());
+            assertEquals(resultOne.get("reference").asText(), resultTwo.get("reference").asText());
+            assertEquals("FUNDS_HELD", resultOne.get("state").asText());
+            assertEquals("FUNDS_HELD", resultTwo.get("state").asText());
+        }
+
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payments.payments WHERE user_id=?", Integer.class, userId));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM payments.idempotency_keys WHERE user_id=? AND key='same-concurrent-key'",
+                Integer.class, userId));
+        mockMvc.perform(get("/api/accounts/" + userId + "/wallet"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value("97.50"))
+                .andExpect(jsonPath("$.held").value("102.50"));
+    }
+
+    @Test
+    void duplicateTopUpNetSuccessCallbackDoesNotSettleWalletTwice() throws Exception {
+        long userId = registerCustomer("Callback Customer", "01055550003");
+        topUp(userId, "100.00");
+        insertBiller("TOPUPNET", "TopUpNet", "MOBILE_TOPUP");
+        MvcResult created = mockMvc.perform(post("/api/payments")
+                        .header("Idempotency-Key", "topup-callback")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(paymentPayload(userId, "TOPUPNET", "50.00")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.state").value("FUNDS_HELD"))
+                .andReturn();
+        String reference = objectMapper.readTree(created.getResponse().getContentAsString())
+                .get("reference").asText();
+        PaymentRecord held = paymentAdapter.findByReference(reference).orElseThrow();
+        PaymentRecord sent = new PaymentRecord(
+                held.id(), held.reference(), held.userId(), held.agentId(), held.billerId(), held.serviceCode(),
+                held.accountRef(), held.billNumber(), held.billAmount(), held.feeAmount(), held.totalAmount(),
+                "SENT_TO_BILLER", null, held.version(), held.createdAt(), Instant.now());
+        paymentAdapter.savePaymentTransitionAndOutbox(
+                sent, "FUNDS_HELD", "Sent to TopUpNet", "PaymentSentToBiller", "{}");
+
+        mockMvc.perform(post("/api/callbacks/topupnet")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"" + reference + "\",\"status\":\"success\"}"))
+                .andExpect(status().isOk());
+        int ledgerEntriesAfterFirstCallback = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM accounts.ledger_entries WHERE payment_id=?", Integer.class, held.id());
+        mockMvc.perform(post("/api/callbacks/topupnet")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"" + reference + "\",\"status\":\"success\"}"))
+                .andExpect(status().isOk());
+
+        assertEquals("COMPLETED", paymentAdapter.findByReference(reference).orElseThrow().state());
+        assertEquals(ledgerEntriesAfterFirstCallback, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM accounts.ledger_entries WHERE payment_id=?", Integer.class, held.id()));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM integrations.biller_requests WHERE payment_id=? "
+                        + "AND direction='CALLBACK_IN' AND status='DUPLICATE_IGNORED'",
+                Integer.class, held.id()));
+    }
+
+    private long registerCustomer(String name, String phone) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/accounts")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"" + name + "\",\"phone\":\"" + phone
+                                + "\",\"role\":\"CUSTOMER\"}"))
+                .andExpect(status().isCreated()).andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+    }
+
+    private void topUp(long userId, String amount) throws Exception {
+        mockMvc.perform(post("/api/accounts/" + userId + "/topup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":\"" + amount + "\",\"method\":\"CARD\"}"))
+                .andExpect(status().isOk());
+    }
+
+    private long insertBiller(String code, String name, String service) {
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO catalog.billers(code,name,service_type,protocol,min_amount,max_amount,active) "
+                        + "VALUES (?,?,?,'REST',1.00,10000.00,TRUE) RETURNING id",
+                Long.class, code, name, service);
+    }
+
+    private String paymentPayload(long userId, String billerCode, String amount) {
+        return "{\"userId\":" + userId + ",\"billerCode\":\"" + billerCode
+                + "\",\"serviceCode\":\"" + ("TOPUPNET".equals(billerCode) ? "MOBILE_TOPUP" : "ELECTRICITY")
+                + "\",\"accountRef\":\"01055551234\",\"billNumber\":\"BILL-1\",\"amount\":\""
+                + amount + "\"}";
     }
 }

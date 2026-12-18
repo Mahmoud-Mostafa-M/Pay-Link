@@ -5,7 +5,7 @@ import com.paylink.adapters.persistence.entity.BillerRequestRecord;
 import com.paylink.adapters.persistence.entity.PaymentRecord;
 import com.paylink.adapters.web.dto.TopUpNetCallbackRequest;
 import com.paylink.adapters.web.exception.ResourceNotFoundException;
-import java.time.Instant;
+import com.paylink.application.PaymentService;
 import java.util.Set;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,9 +25,11 @@ public class TopUpNetCallbackController {
     private static final Set<String> TERMINAL_STATES = Set.of("COMPLETED", "REJECTED", "REFUNDED");
 
     private final PaymentPersistenceAdapter paymentAdapter;
+    private final PaymentService paymentService;
 
-    public TopUpNetCallbackController(PaymentPersistenceAdapter paymentAdapter) {
+    public TopUpNetCallbackController(PaymentPersistenceAdapter paymentAdapter, PaymentService paymentService) {
         this.paymentAdapter = paymentAdapter;
+        this.paymentService = paymentService;
     }
 
     @PostMapping("/topupnet")
@@ -52,29 +54,7 @@ public class TopUpNetCallbackController {
             return ResponseEntity.ok().build();
         }
 
-        String nextState = "success".equalsIgnoreCase(request.status()) ? "COMPLETED" : "FAILED";
-        PaymentRecord updated = new PaymentRecord(
-                payment.id(),
-                payment.reference(),
-                payment.userId(),
-                payment.agentId(),
-                payment.billerId(),
-                payment.billNumber(),
-                payment.billAmount(),
-                payment.feeAmount(),
-                payment.totalAmount(),
-                nextState,
-                "FAILED".equals(nextState) ? "TopUpNet callback reported failure" : null,
-                payment.version(),
-                payment.createdAt(),
-                Instant.now());
-
-        paymentAdapter.savePaymentTransitionAndOutbox(
-                updated,
-                payment.state(),
-                "TopUpNet async callback: " + request.status(),
-                "COMPLETED".equals(nextState) ? "PaymentCompleted" : "PaymentFailed",
-                "{\"paymentId\":" + payment.id() + ",\"reference\":\"" + payment.reference() + "\"}");
+        paymentService.processTopUpNetCallback(request.reference(), request.status());
 
         return ResponseEntity.ok().build();
     }

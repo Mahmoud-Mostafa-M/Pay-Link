@@ -15,11 +15,18 @@ import com.paylink.adapters.web.dto.CreatePaymentRequest;
 import com.paylink.adapters.web.dto.PaymentInquiryRequest;
 import com.paylink.adapters.web.dto.PaymentInquiryResponse;
 import com.paylink.application.port.out.BillerGatewayPort;
+import com.paylink.application.port.out.BillerGatewayFactory;
 import com.paylink.application.port.out.BillerGatewayPort.BillerInquiryResult;
+import com.paylink.application.fraud.FraudCheckChain;
+import com.paylink.fees.FeeStrategyFactory;
+import com.paylink.fees.FixedFeeStrategy;
+import com.paylink.fees.PercentageFeeStrategy;
+import com.paylink.fees.TieredFeeStrategy;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 
 class PaymentServiceUnitTest {
 
@@ -36,7 +43,11 @@ class PaymentServiceUnitTest {
                         new BigDecimal("5.00"), new BigDecimal("10000.00"), true)));
 
         PaymentService service = new PaymentService(
-                List.of(electro),
+                new BillerGatewayFactory(List.of(electro)),
+                new FeeStrategyFactory(List.of(
+                        new FixedFeeStrategy(), new PercentageFeeStrategy(), new TieredFeeStrategy())),
+                mock(FraudCheckChain.class),
+                mock(ApplicationEventPublisher.class),
                 catalog,
                 mock(WalletPersistenceAdapter.class),
                 mock(PaymentPersistenceAdapter.class),
@@ -55,7 +66,11 @@ class PaymentServiceUnitTest {
     @Test
     void createPaymentWithoutIdempotencyKeyShouldFailFast() {
         PaymentService service = new PaymentService(
-                List.of(),
+                new BillerGatewayFactory(List.of()),
+                new FeeStrategyFactory(List.of(
+                        new FixedFeeStrategy(), new PercentageFeeStrategy(), new TieredFeeStrategy())),
+                mock(FraudCheckChain.class),
+                mock(ApplicationEventPublisher.class),
                 mock(CatalogAndFeesPersistenceAdapter.class),
                 mock(WalletPersistenceAdapter.class),
                 mock(PaymentPersistenceAdapter.class),

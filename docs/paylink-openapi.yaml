@@ -15,7 +15,6 @@ tags:
   - name: Billers
   - name: Payments
   - name: Callbacks
-  - name: Refunds
   - name: Support
   - name: Admin
   - name: Reconciliation
@@ -327,7 +326,8 @@ paths:
       summary: Pay a bill from the wallet
       operationId: payBill
       description: >
-        Runs fraud checks, holds the funds, calls the biller and returns the payment.
+        Creates the payment and holds its funds. The biller is called only after the
+        customer confirms using /payments/{reference}/confirm.
         A repeated request with the same Idempotency-Key returns the original payment
         and charges once.
       parameters:
@@ -347,8 +347,7 @@ paths:
                 $ref: '#/components/schemas/Payment'
         '201':
           description: >
-            Payment created. The state shows the result, for example COMPLETED,
-            UNKNOWN, REJECTED or SENT_TO_BILLER for asynchronous billers
+            Payment created and funds held; the state is FUNDS_HELD until explicitly confirmed.
           content:
             application/json:
               schema:
@@ -398,6 +397,25 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /payments/{reference}/confirm:
+    post:
+      tags: [Payments]
+      summary: Confirm a payment after funds have been held
+      operationId: confirmPayment
+      parameters:
+        - $ref: '#/components/parameters/Reference'
+      responses:
+        '200':
+          description: Payment dispatched to the biller or its current state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /payments/{reference}/retry:
     post:
       tags: [Support]
@@ -415,81 +433,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-
-  /payments/{reference}/refund-requests:
-    post:
-      tags: [Refunds]
-      summary: Request a refund of a completed payment
-      operationId: requestRefund
-      parameters:
-        - $ref: '#/components/parameters/Reference'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RefundRequestCreate'
-      responses:
-        '201':
-          description: Refund request waiting for support approval
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RefundRequest'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-
-  /refund-requests:
-    get:
-      tags: [Refunds]
-      summary: List refund requests
-      operationId: listRefundRequests
-      parameters:
-        - name: status
-          in: query
-          schema:
-            $ref: '#/components/schemas/RefundStatus'
-      responses:
-        '200':
-          description: Refund requests
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/RefundRequest'
-
-  /refund-requests/{id}/decision:
-    post:
-      tags: [Refunds]
-      summary: Approve or reject a refund request
-      operationId: decideRefund
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RefundDecision'
-      responses:
-        '200':
-          description: Updated request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RefundRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1230,16 +1173,25 @@ components:
     Quote:
       type: object
       properties:
+        success:
+          type: boolean
+        billerCode:
+          type: string
+        serviceCode:
+          type: string
+        accountRef:
+          type: string
         billNumber:
           type: string
         billAmount:
           $ref: '#/components/schemas/Money'
-        fee:
+        feeAmount:
           $ref: '#/components/schemas/Money'
-        promotionApplied:
-          type: boolean
-        total:
+        totalAmount:
           $ref: '#/components/schemas/Money'
+        errorMessage:
+          type: string
+          nullable: true
 
     PaymentRequest:
       type: object
@@ -1311,6 +1263,9 @@ components:
         createdAt:
           type: string
           format: date-time
+        updatedAt:
+          type: string
+          format: date-time
 
     StateChange:
       type: object
@@ -1336,52 +1291,6 @@ components:
         status:
           type: string
           enum: [success, failed]
-
-    RefundStatus:
-      type: string
-      enum: [PENDING, APPROVED, REJECTED]
-
-    RefundRequestCreate:
-      type: object
-      required: [requestedBy, reason]
-      properties:
-        requestedBy:
-          type: integer
-          format: int64
-        reason:
-          type: string
-
-    RefundRequest:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        paymentReference:
-          type: string
-        requestedBy:
-          type: integer
-          format: int64
-        approvedBy:
-          type: integer
-          format: int64
-          nullable: true
-        status:
-          $ref: '#/components/schemas/RefundStatus'
-        reason:
-          type: string
-
-    RefundDecision:
-      type: object
-      required: [supportUserId, approve]
-      properties:
-        supportUserId:
-          type: integer
-          format: int64
-        approve:
-          type: boolean
-        note:
-          type: string
 
     Setting:
       type: object

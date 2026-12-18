@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayLink Demo</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand"><span class="logo">P</span><div><h1>PayLink</h1><p>Mock biller console</p></div></div>
+      <span id="health" class="health">Checking...</span>
+    </header>
+
+    <section class="grid">
+      <article class="card">
+        <h2>1. Account</h2>
+        <label>Name<input id="name" value="Demo Customer"></label>
+        <label>Phone<input id="phone" value="01000000001"></label>
+        <button id="register">Register account</button>
+        <div id="account" class="result">No account selected</div>
+      </article>
+
+      <article class="card">
+        <h2>2. Wallet</h2>
+        <label>Amount<input id="topupAmount" value="1000" type="number" min="1"></label>
+        <button id="topup" class="secondary">Top up with AGENT_CASH</button>
+        <div id="wallet" class="result">Wallet not loaded</div>
+      </article>
+
+      <article class="card wide">
+        <h2>3. Pay a bill</h2>
+        <div class="pay-grid">
+          <label>Biller<select id="biller"><option value="ELECTRO">ElectroCo — Electricity</option><option value="AQUACO">AquaCo — Water</option><option value="TOPUPNET">TopUpNet — Mobile</option></select></label>
+          <label>Account reference<input id="accountRef" value="MTR-1001"></label>
+          <label>Amount <small>(optional)</small><input id="billAmount" placeholder="Leave blank to inquire"></label>
+        </div>
+        <div class="actions">
+          <button id="setup" class="secondary">Setup mock billers</button>
+          <button id="pay">Inquire &amp; pay</button>
+        </div>
+        <div id="payment" class="result">Payment result will appear here</div>
+      </article>
+
+      <article class="card wide">
+        <div class="history-head"><h2>Payment history</h2><button id="refresh" class="link-button">Refresh</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Biller</th><th>Total</th><th>State</th><th>Reason</th></tr></thead><tbody id="history"><tr><td colspan="5">No payments</td></tr></tbody></table></div>
+      </article>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

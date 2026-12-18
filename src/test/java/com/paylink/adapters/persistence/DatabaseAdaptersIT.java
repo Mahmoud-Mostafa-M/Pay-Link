@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.paylink.adapters.persistence.entity.AuditLogRecord;
 import com.paylink.adapters.persistence.entity.BillerInputFieldRecord;
+import com.paylink.adapters.persistence.entity.BillerRequestRecord;
 import com.paylink.adapters.persistence.entity.BillerRecord;
 import com.paylink.adapters.persistence.entity.FeeRuleRecord;
 import com.paylink.adapters.persistence.entity.FeeTierRecord;
@@ -118,7 +119,7 @@ class DatabaseAdaptersIT {
     private PaymentRecord initPayment(String reference, BigDecimal billAmount, BigDecimal feeAmount) {
         BigDecimal total = billAmount.add(feeAmount);
         PaymentRecord record = new PaymentRecord(
-                null, reference, customer.id(), agent.id(), electroBiller.id(),
+                null, reference, customer.id(), agent.id(), electroBiller.id(), "ELECTRICITY", "MTR-1001",
                 "MTR-1001", billAmount, feeAmount, total, "INITIATED", null,
                 null, Instant.now(), Instant.now());
         return paymentAdapter.savePaymentWithTransition(record, null, "Payment initiated");
@@ -202,6 +203,23 @@ class DatabaseAdaptersIT {
     }
 
     @Test
+    void duePaymentReferencesShouldIncludeOnlyExpiredUnknownRequests() {
+        PaymentRecord initiated = initPayment("PL-RETRY-001", new BigDecimal("100.00"), new BigDecimal("2.50"));
+        PaymentRecord unknown = new PaymentRecord(
+                initiated.id(), initiated.reference(), initiated.userId(), initiated.agentId(),
+                initiated.billerId(), initiated.serviceCode(), initiated.accountRef(), initiated.billNumber(),
+                initiated.billAmount(), initiated.feeAmount(), initiated.totalAmount(), "UNKNOWN", null,
+                initiated.version(), initiated.createdAt(), Instant.now());
+        paymentAdapter.savePaymentTransitionAndOutbox(
+                unknown, "SENT_TO_BILLER", "Biller status unknown", "PaymentStatusUnknown", "{}");
+        paymentAdapter.logBillerRequest(new BillerRequestRecord(
+                null, initiated.id(), "OUTBOUND_QUERY", "{}", "UNKNOWN", 1, Instant.now().minusSeconds(1)));
+
+        assertEquals(List.of(initiated.reference()), paymentAdapter.findDuePaymentReferences(Instant.now(), 10));
+        assertTrue(paymentAdapter.findDuePaymentReferences(Instant.now().minusSeconds(60), 10).isEmpty());
+    }
+
+    @Test
     void optimisticLockingStateHistoryOutboxAndCompositeIdempotencyShouldWorkAtomically() {
         PaymentRecord initiated = initPayment("PL-PAY-001", new BigDecimal("100.00"), new BigDecimal("2.50"));
 
@@ -216,7 +234,8 @@ class DatabaseAdaptersIT {
         // Transition + Outbox event saved in same transaction
         PaymentRecord completed = new PaymentRecord(
                 initiated.id(), initiated.reference(), initiated.userId(), initiated.agentId(),
-                initiated.billerId(), initiated.billNumber(), initiated.billAmount(),
+                initiated.billerId(), initiated.serviceCode(), initiated.accountRef(),
+                initiated.billNumber(), initiated.billAmount(),
                 initiated.feeAmount(), initiated.totalAmount(), "COMPLETED", null,
                 initiated.version(), initiated.createdAt(), Instant.now());
 
@@ -235,7 +254,8 @@ class DatabaseAdaptersIT {
         // Stale @Version write must fail with OptimisticLockingFailureException
         PaymentRecord stale = new PaymentRecord(
                 initiated.id(), initiated.reference(), initiated.userId(), initiated.agentId(),
-                initiated.billerId(), initiated.billNumber(), initiated.billAmount(),
+                initiated.billerId(), initiated.serviceCode(), initiated.accountRef(),
+                initiated.billNumber(), initiated.billAmount(),
                 initiated.feeAmount(), initiated.totalAmount(), "FAILED", "Timeout",
                 initiated.version(), initiated.createdAt(), Instant.now());
 
@@ -276,9 +296,11 @@ class DatabaseAdaptersIT {
         NotificationTemplateRecord tpl = notifAndReconAdapter.saveTemplate(
                 new NotificationTemplateRecord(null, "PAYMENT_OK", "SMS", "Paid {ref}"));
         NotificationRecord first = notifAndReconAdapter.createNotificationIfNotExists(
-                new NotificationRecord(null, customer.id(), payment.id(), tpl.id(), "evt-100", "SMS", "PENDING", 0, null));
+                new NotificationRecord(null, customer.id(), payment.id(), tpl.id(), "evt-100", "SMS", "PENDING", 0,
+                        null, "Payment PL-100 is completed"));
         NotificationRecord duplicate = notifAndReconAdapter.createNotificationIfNotExists(
-                new NotificationRecord(null, customer.id(), payment.id(), tpl.id(), "evt-100", "SMS", "PENDING", 0, null));
+                new NotificationRecord(null, customer.id(), payment.id(), tpl.id(), "evt-100", "SMS", "PENDING", 0,
+                        null, "Payment PL-100 is completed"));
         assertEquals(first.id(), duplicate.id());
 
         // Reconciliation payment_snapshots ignores older/duplicate versions (ADR-003)

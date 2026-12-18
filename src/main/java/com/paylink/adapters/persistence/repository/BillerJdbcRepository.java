@@ -9,4 +9,6 @@ public interface BillerJdbcRepository extends CrudRepository<BillerRecord, Long>
     Optional<BillerRecord> findByCodeIgnoreCase(String code);
 
     List<BillerRecord> findByActiveTrue();
+
+    List<BillerRecord> findAllByOrderByIdAsc();
 }
