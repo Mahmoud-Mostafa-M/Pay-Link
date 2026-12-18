@@ -69,6 +69,8 @@ services:
       PAYLINK_NOTIFICATION_ENABLED: "false"
       PAYLINK_RECONCILIATION_ENABLED: "false"
       PAYLINK_BILLERS_ELECTRO_BASE_URL: "http://electroco:8101"
+      PAYLINK_BILLERS_ELECTRO_SIGNING_KEY_ID: "local-electro-key"
+      PAYLINK_BILLERS_ELECTRO_SIGNING_SECRET: "local-only-electro-secret"
       PAYLINK_BILLERS_AQUACO_BASE_URL: "http://aquaco:8102"
       PAYLINK_BILLERS_TOPUPNET_BASE_URL: "http://topupnet:8103"
     depends_on:
@@ -105,6 +107,8 @@ services:
         BILLER: electroco
     environment:
       BILLER: electroco
+      ELECTRO_SIGNING_KEY_ID: "local-electro-key"
+      ELECTRO_SIGNING_SECRET: "local-only-electro-secret"
     ports: ["127.0.0.1:8101:8101"]
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8101/health')"]
