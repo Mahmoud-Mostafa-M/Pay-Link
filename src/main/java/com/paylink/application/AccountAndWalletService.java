@@ -103,6 +103,71 @@ public class AccountAndWalletService {
         return toAccountResponse(saved, hasWallet);
     }
 
+    /**
+     * Manually blocks an account (FR-21). Requires a non-blank audit reason.
+     */
+    @Transactional
+    public AccountResponse blockAccount(Long userId, Long actorId, String reason) {
+        if (isBlank(reason)) {
+            throw new IllegalArgumentException("reason is required to block an account");
+        }
+        UserRecord user = walletAdapter.findUserById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account not found: " + userId));
+        String oldStatus = user.status();
+
+        UserRecord updated = new UserRecord(
+                user.id(),
+                user.name(),
+                user.phone(),
+                user.email(),
+                user.passwordHash(),
+                user.role(),
+                user.verificationLevel(),
+                "BLOCKED",
+                null);
+        UserRecord saved = walletAdapter.saveUser(updated);
+
+        Long resolvedActor = actorId != null ? actorId : userId;
+        auditAdapter.writeAuditLog(
+                resolvedActor, "BLOCK_ACCOUNT", "ACCOUNT", userId, oldStatus, "BLOCKED", reason.trim());
+
+        boolean hasWallet = walletAdapter.findWalletByUserId(userId).isPresent();
+        return toAccountResponse(saved, hasWallet);
+    }
+
+    /**
+     * Manually unblocks an account (FR-21), clearing both BLOCKED status and any temporary blockedUntil.
+     * Requires a non-blank audit reason.
+     */
+    @Transactional
+    public AccountResponse unblockAccount(Long userId, Long actorId, String reason) {
+        if (isBlank(reason)) {
+            throw new IllegalArgumentException("reason is required to unblock an account");
+        }
+        UserRecord user = walletAdapter.findUserById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Account not found: " + userId));
+        String oldStatus = user.status();
+
+        UserRecord updated = new UserRecord(
+                user.id(),
+                user.name(),
+                user.phone(),
+                user.email(),
+                user.passwordHash(),
+                user.role(),
+                user.verificationLevel(),
+                "ACTIVE",
+                null);
+        UserRecord saved = walletAdapter.saveUser(updated);
+
+        Long resolvedActor = actorId != null ? actorId : userId;
+        auditAdapter.writeAuditLog(
+                resolvedActor, "UNBLOCK_ACCOUNT", "ACCOUNT", userId, oldStatus, "ACTIVE", reason.trim());
+
+        boolean hasWallet = walletAdapter.findWalletByUserId(userId).isPresent();
+        return toAccountResponse(saved, hasWallet);
+    }
+
     public BalanceResponse getWallet(Long userId) {
         WalletRecord wallet = walletAdapter.findWalletByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Wallet not found for user: " + userId));
