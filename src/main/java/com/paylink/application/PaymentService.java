@@ -10,6 +10,7 @@ import com.paylink.adapters.persistence.entity.PaymentRecord;
 import com.paylink.adapters.persistence.entity.PaymentStateHistoryRecord;
 import com.paylink.adapters.persistence.entity.UserRecord;
 import com.paylink.adapters.persistence.entity.WalletRecord;
+import com.paylink.adapters.persistence.entity.IdempotencyKeyRecord;
 import com.paylink.adapters.web.dto.CreatePaymentRequest;
 import com.paylink.adapters.web.dto.PaymentHistoryEntryDto;
 import com.paylink.adapters.web.dto.PaymentInquiryRequest;
@@ -205,7 +206,7 @@ public class PaymentService {
         paymentAdapter.logBillerRequest(new BillerRequestRecord(
                 null, saved.id(), "OUTBOUND_PAY",
                 "{\"biller\":\"" + billerCode + "\",\"reference\":\"" + reference + "\"}",
-                result.status().name(), 1, result.errorMessage()));
+                result.status().name(), 1, now));
 
         return toResponse(applyBillerResult(sent, result));
     }
@@ -251,7 +252,7 @@ public class PaymentService {
         paymentAdapter.logBillerRequest(new BillerRequestRecord(
                 null, payment.id(), "RETRY_QUERY",
                 "{\"reference\":\"" + reference + "\"}",
-                result.status().name(), 1, result.errorMessage()));
+                result.status().name(), 1, now));
 
         return toResponse(applyBillerResult(payment, result));
     }

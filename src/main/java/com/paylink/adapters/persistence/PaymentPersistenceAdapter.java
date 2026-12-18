@@ -144,8 +144,9 @@ public class PaymentPersistenceAdapter {
                 rs.getString("stored_response"));
 	}
 
-	public Optional<IdempotencyKeyRecord> findByIdempotencyKey(Long userId, String key) {
-        return findIdempotencyKey(userId, key);
+	public Optional<PaymentRecord> findByIdempotencyKey(Long userId, String key) {
+        return findIdempotencyKey(userId, key)
+                .flatMap(record -> paymentRepo.findById(record.paymentId()));
     }
 
     public List<PaymentRecord> findPayments(Long userId, String state) {
