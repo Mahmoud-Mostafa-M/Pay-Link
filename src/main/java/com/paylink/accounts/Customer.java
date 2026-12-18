@@ -28,7 +28,7 @@ public class Customer extends User {
                 remainingDailyLimit = properties.verifiedDailyLimit();
                 verifiedLimitApplied=true;
             }
-           else remainingDailyLimit = properties.dailyLimit();
+           else {remainingDailyLimit = properties.dailyLimit();}
             dailyLimitLastReset = LocalDate.now();
         }
         else if (isVerified && !verifiedLimitApplied) {
