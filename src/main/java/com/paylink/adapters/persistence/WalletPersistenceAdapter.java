@@ -189,4 +189,13 @@ public class WalletPersistenceAdapter {
 
         holdRepo.save(new HoldRecord(hold.id(), hold.walletId(), hold.paymentId(), hold.amount(), "RELEASED"));
     }
+
+	@Transactional
+	public UserRecord saveUser(UserRecord user) {
+		return userRepo.save(user);
+	}
+
+	public Optional<UserRecord> findUserByPhone(String phone) {
+		return userRepo.findByPhone(phone);
+	}
 }
