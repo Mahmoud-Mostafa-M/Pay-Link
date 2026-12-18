@@ -177,7 +177,8 @@ public class PaymentService {
 				new IdempotencyKeyRecord(
 					request.userId(),
 					idempotencyKey.trim(),
-					saved.id()));
+					saved.id(),
+					null, null));
 
         // Reserve funds (FR-5: atomic row-level lock)
         try {
@@ -252,7 +253,7 @@ public class PaymentService {
         paymentAdapter.logBillerRequest(new BillerRequestRecord(
                 null, payment.id(), "RETRY_QUERY",
                 "{\"reference\":\"" + reference + "\"}",
-                result.status().name(), 1, now));
+                result.status().name(), 1, Instant.now()));
 
         return toResponse(applyBillerResult(payment, result));
     }

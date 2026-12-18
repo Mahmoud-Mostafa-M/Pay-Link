@@ -32,7 +32,7 @@ class PaymentServiceUnitTest {
 
         CatalogAndFeesPersistenceAdapter catalog = mock(CatalogAndFeesPersistenceAdapter.class);
         when(catalog.findBillerByCode("ELECTRO")).thenReturn(Optional.of(
-                new BillerRecord(1L, "ELECTRO", "ElectroCo", "ELECTRICITY",
+                new BillerRecord(1L, "ELECTRO", "ElectroCo", "ELECTRICITY", "REST_JSON",
                         new BigDecimal("5.00"), new BigDecimal("10000.00"), true)));
 
         PaymentService service = new PaymentService(
